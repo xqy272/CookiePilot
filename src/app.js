@@ -570,7 +570,7 @@ function contextRows(g,c,group,key){
  if(group.id==='events'){
   return [['本轮生效点击',F(engine.clicks,0)],['本轮事件拾取',F(engine.picked,0)],['面纱',C.veil(g,c)?'保护已生效':'当前未拦截']];
  }
- const plan=key==='purchase'?C.purchasePlan(g,c,{bridgedTarget:engine.bridgedTarget}):null;
+ const plan=key==='purchase'?engine.planPurchase(c):null;
  const lump=C.lumpWindow(g),balance=C.lumpBalance(g);
  if(key==='lumpLevel'||key==='lumpManaged'){
   const target=key==='lumpManaged'?C.lumpRoutePlan(g,c):C.lumpPlan(g,c);
@@ -673,10 +673,10 @@ function nextJobs(g,c){
    '保留 '+lumpCount(plan.reserve)+' · 目标 '+plan.target+' 级');
  }
  if(c.purchase&&!engine.rebuy.length){
-  const plan=M.purchasePlan(g,c,{bridgedTarget:engine.bridgedTarget});
+  const plan=engine.planPurchase(c);
   const item=plan.next||plan.target;
-  if(item)add('purchase','买入 '+item.name,plan.seconds,plan.unlock?'准备解锁'+plan.unlock:plan.bridge?'过渡购买可缩短目标等待时间':
-   item.shortfall>0?'还差 '+F(item.shortfall)+' 饼干 · 按当前被动产速估算':'买后预计保留 '+F(item.keep));
+  if(item)add('purchase','买入 '+item.name,plan.seconds,plan.detail||(plan.bridge?'过渡购买可缩短目标等待时间':
+   item.shortfall>0?'还差 '+F(item.shortfall)+' 饼干 · 按当前被动产速估算':'买后预计保留 '+F(item.keep)));
  }
  if(managed.market){
   const orders=M.marketOrder(g,c,engine.hist,engine.ledger).orders||[];
@@ -814,8 +814,8 @@ function managementNext(g,c,id,choice){
   case 'events':return C.veil(g,run)?'闪烁面纱保护中':choice==='burst'&&!C.clickBuff(g)?'等待点击增益与自然事件':
    '连点目标 '+run.rate+' 次/秒';
   case 'purchase':{
-   const plan=M.purchasePlan(g,{...run,purchaseMode:'efficient',target:''});
-   return plan.next?'可购买 '+plan.next.name+' · '+F(plan.next.price)+' 饼干':plan.reason;
+   const plan=engine.planPurchase(run);
+   return plan.next?'可购买 '+plan.next.name+' · '+F(plan.next.price)+' 饼干':plan.detail||plan.reason;
   }
   case 'ascension':{
    const job=engine.ascentJob(g);
@@ -982,9 +982,11 @@ function planningPage(g,c){
 }
 function purchasePlanning(g,c){
  const rows=C.purchases(g,c);
- const plan=C.purchasePlan(g,c,{rows,bridgedTarget:engine.bridgedTarget});
+ const plan=engine.planPurchase(c);
+ const run=M.execution(g,c),item=plan.next||plan.target;
  const filtered=rows.filter(item=>!search||item.name.toLowerCase().includes(search.toLowerCase()));
- const selected=filtered.find(item=>item.id===inspectedPurchase)||filtered.find(item=>item.id===plan.target?.id)||filtered[0];
+ const selection=filtered.find(row=>row.id===inspectedPurchase)||filtered.find(row=>row.id===item?.id)||filtered[0];
+ const selected=item&&selection?.id===item.id?item:selection;
  const choices=filtered.map(item=>`<button type="button" class="candidate" data-action="inspect-purchase" data-arg="${esc(item.id)}"
   aria-pressed="${item.id===selected?.id}"><span><strong>${esc(item.name)}</strong>
   <small>${esc(item.kind)} · ${F(item.price)} 饼干</small></span>
@@ -1002,9 +1004,11 @@ function purchasePlanning(g,c){
     ${btn('手动购买','buy',selected.id)}
     ${btn(selected.blocked?'取消屏蔽':'加入黑名单','block',selected.id,'ghost')}
    </div>
-   ${note(esc(selected.quality||'此项涉及特殊效果，由玩家决定。'))}`;
+   ${note(esc(selected.object.name==='Heavenly chip secret'&&M.keepingDropBonus(g,run)?
+    '暂缓购买以保留掉落加成。收齐当前季节掉落或开局满 5 分钟后恢复。':selected.quality||'此项涉及特殊效果，由玩家决定。'))}`;
  }
- return `<div class="rule-layout plan-layout">
+ const next=run.purchase?note(esc((item?'采购下一步 · '+item.name+'。':'')+(plan.detail||plan.reason||''))):'';
+ return next+`<div class="rule-layout plan-layout">
   <section class="rule-card" aria-label="建筑与升级"><h3>建筑与升级</h3>
    <label class="field"><span>筛选候选</span><input id="purchase-search" aria-label="筛选候选" type="text" value="${esc(search)}"></label>
    <div class="candidates" data-scroll="purchase-list">${choices||note('没有候选。')}</div></section>
@@ -1742,7 +1746,8 @@ root.addEventListener('click',async event=>{
    const fresh=C.purchases(liveGame,engine.c).find(row=>row.id===arg);
    if(!fresh||!fresh.auto||fresh.blocked||fresh.qty!==item.qty||
       ['noUpgrade','both'].includes(engine.c.challenge)&&arg.startsWith('u:'))throw Error('候选或执行条件已变，请重新选择');
-   engine.set({purchase:true,target:arg,purchaseMode:'plan'});
+   const managed=!!M.modes(liveGame,engine.c).purchase;
+   engine.set({...(managed?{}:{purchase:true}),target:arg,purchaseMode:'plan',purchasePlanSave:expected});
    engine.log('规划采购目标：'+item.name);
    void lease();
   });

@@ -9,7 +9,7 @@ const SETTINGS='cookie-pilot:settings:v2',BACKUPS='cookie-pilot:backups:v2',HIST
 const ASCENT='cookie-pilot:ascent:v3',REBUY='cookie-pilot:rebuy:v3',DIAGNOSTICS='cookie-pilot:activity:v3';
 const sharedKeys=['lump','lumpGoal','lumpReserveMode','lumpReserve','lumpLevel','lumpManaged','lumpManagedSave','lumpManagedMode',
  'managed','ascendTarget','ascendCombo','comboWait','challenge','protectShiny','background','remember',
- 'blocked','protectedTiles','reserveMode','reserve','maxBuilding',
+ 'blocked','protectedTiles','reserveMode','reserve','maxBuilding','purchaseMode','target','purchasePlanSave','bridgePurchase',
  'marketOfficeCap','marketCursorKeep','marketBrokerCap','marketLoan','marketLoanSave','marketBudget',
  'gardenAutoSoil','gardenCrop','gardenSpend','harvestBuff'];
 const roundKey=g=>g?.fullDate&&g?.startDate?[g.fullDate,g.startDate,g.seed].join(':'):'';
@@ -83,6 +83,7 @@ class Engine{
    const saved=this.savedSharedSettings();
    if(saved)for(const key of sharedKeys)if(!Object.hasOwn(update,key))this.c[key]=saved[key];
    if(this.c.lumpManaged||!this.c.lumpGoal)this.c.lumpLevel=false;
+   if(this.c.purchaseMode!=='plan'||!this.c.target)this.c.purchasePlanSave=0;
    this.storage.setItem(SETTINGS,JSON.stringify({...this.c,version:C.VERSION}));
   }catch(e){this.paused=true;this.log('设置保存失败，自动化已暂停：'+e.message);}
  }
@@ -498,7 +499,12 @@ class Engine{
   if(g.OnAscend)throw Error('游戏未确认开始新一轮');
   return true;
  }
- purchase(c=this.c){
+ planPurchase(c=this.c,options={}){
+  const run=M.execution(this.g,c),observed=this.clickSample.rate;
+  return M.purchasePlan(this.g,observed>0?{...run,effectiveRate:observed}:run,
+   {bridgedTarget:this.bridgedTarget,...options});
+ }
+ purchase(c=M.execution(this.g,this.c)){
   const g=this.g;
   if(g.buyMode===-1)return this.state('purchase','商店处于出售模式');
   if(this.rebuy.length)return this.restoreBuildings();
@@ -507,11 +513,9 @@ class Engine{
    this.set({purchaseMode:'efficient',target:''});
    return this.state('purchase','规划升级已完成，等待下一笔采购');
   }
-  const observed=this.clickSample.rate;
-  const run=observed>0?{...c,effectiveRate:observed}:c;
-  const plan=M.purchasePlan(g,run,{bridgedTarget:this.bridgedTarget});
+  const plan=this.planPurchase(c);
   const item=plan.next;
-  if(!item)return this.state('purchase',plan.reason);
+  if(!item)return this.state('purchase',plan.reason||plan.detail);
   const building=item.id.startsWith('b:');
   const previous=building?item.object.amount:item.object.bought;
   const balance=g.cookies;

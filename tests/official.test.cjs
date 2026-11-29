@@ -6,6 +6,28 @@ const section=(s,a,b)=>{const start=s.indexOf(a),end=s.indexOf(b,start);assert(s
 const memory=()=>{const map=new Map();return{getItem:k=>map.get(k)||null,setItem:(k,v)=>map.set(k,v)};};
 function context(g,m){const node={style:{},setAttribute(){},classList:{add(){},remove(){}},getBounds:()=>({left:0,right:10,top:0,bottom:10})};const ctx=vm.createContext({Game:g,M:m,EN:true,loc:s=>s,Beautify:String,LBeautify:String,l:()=>node,PlaySound(){},triggerAnim(){},console,document:{},Date});vm.runInContext('function choose(a){return a[Math.floor(Math.random()*a.length)]}',ctx);return ctx;}
 const rngSource=section(main,'(function(a,b,c,d,e,f){','\n\nfunction bind');
+test('prestige procurement estimates the exact original multiplier increment and post-purchase reserve',()=>{
+ const g=make(),ctx=context(g,null);
+ g.prestige=1000;
+ g.heavenlyPower=1;
+ g.owned.add('Lucky digit');
+ g.auraMult=name=>name==='Dragon God'?1:0;
+ g.hasGod=name=>name==='creation'?1:0;
+ vm.runInContext(section(main,'Game.GetHeavenlyMultiplier=function','Game.ascensionModes='),ctx);
+ const production=()=>100*(1+g.prestige*.01*g.heavenlyPower*g.GetHeavenlyMultiplier());
+ const upgrades=['Heavenly chip secret','Heavenly cookie stand','Heavenly bakery','Heavenly confectionery','Heavenly key'];
+ for(const [i,name] of upgrades.entries()){
+  g.cookiesPs=production();
+  const upgrade={id:129+i,name,unlocked:1,bought:0,pool:'',getPrice:()=>11};
+  const estimate=C.estimate(g,{upgrade});
+  g.UpgradesInStore=[upgrade];
+  const row=C.purchases(g,C.config({reserveMode:'lucky'})).find(row=>row.object===upgrade);
+  g.owned.add(name);
+  const after=production();
+  assert(Math.abs(after-g.cookiesPs-estimate.delta)<1e-9);
+  assert(Math.abs(row.keep-after*6000)<1e-8);
+ }
+});
 test('round settlement invokes the original Chocolate egg payout after the purchase cost',()=>{
  const g=make('ascension'),ctx=context(g,null);
  g.cookies=1000000;

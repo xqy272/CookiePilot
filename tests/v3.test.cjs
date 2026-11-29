@@ -43,6 +43,7 @@ test('managed procurement restores prestige power before starting minigames and 
  const {g,engine}=setup({purchase:'efficient',pantheon:'lineup',market:'development',ascension:'settle'});
  g.prestige=741;
  g.Objects.Temple.amount=0;
+ g.Objects.Cursor.level=2;
  g.Objects.Bank.minigame.officeLevel=0;
  g.Objects.Bank.minigame.offices=[{cost:[100,2]}];
  const stand={id:130,name:'Heavenly cookie stand',pool:'',unlocked:0,bought:0,getPrice:()=>1111};
@@ -72,6 +73,97 @@ test('managed procurement restores prestige power before starting minigames and 
  assert.equal(M.purchasePlan(g,run()).next?.object,g.Objects.Cursor);
 });
 
+test('managed procurement saves for an imminent unlock before buying an expensive event upgrade',()=>{
+ const {g,engine}=setup({purchase:'efficient',pantheon:'lineup',events:'idle',ascension:'settle'});
+ const temple=g.Objects.Temple,luck=g.Upgrades['Lucky day'];
+ temple.amount=0;
+ temple.getPrice=()=>1400;
+ luck.getPrice=()=>900;
+ g.cookies=1000;
+ g.cookiesPs=g.unbuffedCps=50;
+ g.UpgradesInStore=[luck];
+ const run=()=>M.execution(g,engine.c);
+ const available=()=>C.purchases(g,run()).filter(row=>row.object===luck);
+ assert.equal(C.purchasePlan(g,run(),{rows:available()}).next.object,luck);
+ let plan=M.purchasePlan(g,run(),{rows:available()});
+ assert.equal(plan.target.object,temple);
+ assert.equal(plan.seconds,8);
+ assert.equal(plan.next,undefined);
+ g.cookies=2000;
+ plan=M.purchasePlan(g,run(),{rows:available()});
+ assert.equal(plan.next.object,temple);
+ temple.amount=1;
+ assert.equal(M.purchasePlan(g,run(),{rows:available()}).next.object,luck);
+ g.cookies=899;
+ plan=M.purchasePlan(g,run(),{rows:available()});
+ assert.equal(plan.next,undefined);
+ assert.equal(plan.target.object,luck);
+});
+
+test('office procurement accounts for the full quantity, available sugar lumps and unbuffed income',()=>{
+ const {g,engine}=setup({purchase:'efficient',market:'development',ascension:'settle'});
+ const bank=g.Objects.Bank.minigame,cursor=g.Objects.Cursor;
+ bank.officeLevel=0;
+ bank.offices=[{cost:[100,2]}];
+ cursor.amount=100;
+ cursor.getPrice=()=>10;
+ cursor.getSumPrice=()=>100000;
+ g.cookies=1000;
+ g.cookiesPs=7000;
+ g.unbuffedCps=100;
+ g.buffs.Frenzy={multCpS:7};
+ cursor.level=2;
+ const plan=()=>M.purchasePlan(g,M.execution(g,engine.c));
+ assert.equal(plan().unlock,undefined);
+ cursor.getSumPrice=()=>2000;
+ cursor.level=1;
+ assert.equal(plan().unlock,undefined);
+ engine.set({lumpManaged:true,lumpManagedMode:'growth',lumpManagedSave:g.fullDate});
+ g.Objects.Farm.level=1;
+ g.lumps=2;
+ assert.equal(plan().unlock,undefined);
+ g.Objects.Farm.level=9;
+ g.lumps=1;
+ assert.equal(plan().unlock,undefined);
+ g.lumps=2;
+ assert.equal(plan().unlock,'股市办公室');
+ assert.equal(plan().next.qty,1);
+});
+
+test('scoped one-time targets run ahead of management and return to automatic selection after success',()=>{
+ const {g,engine,create}=setup({purchase:'efficient',pantheon:'lineup',ascension:'settle'});
+ const lucky=g.Upgrades['Lucky day'],id='u:'+lucky.id;
+ g.Objects.Temple.amount=0;
+ engine.set({purchaseMode:'plan',target:id});
+ assert.notEqual(engine.planPurchase().next?.object,lucky);
+ engine.set({purchaseMode:'plan',target:id,purchasePlanSave:g.fullDate});
+ const same=create();
+ assert.equal(same.planPurchase().target?.object,lucky);
+ const other={...g,fullDate:g.fullDate+1};
+ assert.equal(M.execution(other,same.c).purchaseMode,'efficient');
+ same.purchase();
+ assert(lucky.bought);
+ assert.equal(same.c.purchasePlanSave,0);
+ assert.equal(same.planPurchase().next?.object,g.Objects.Temple);
+});
+
+test('Cosmic beginner luck is preserved for an actionable early drop window and released on collection or timeout',()=>{
+ const {g,engine}=setup({purchase:'efficient',season:'collection',events:'idle'});
+ const secret={id:129,name:'Heavenly chip secret',pool:'',unlocked:1,bought:0,getPrice:()=>11};
+ g.UpgradesInStore=[secret];
+ g.easterEggs=['Chicken egg'];
+ g.season='easter';
+ const run=M.execution(g,engine.c);
+ const rows=C.purchases(g,run).filter(row=>row.object===secret);
+ const until=g.startDate+300000;
+ assert.equal(M.purchasePlan(g,run,{rows,now:until-1}).next?.object,secret);
+ g.owned.add("Cosmic beginner's luck");
+ assert.equal(M.purchasePlan(g,run,{rows,now:until-1}).next,undefined);
+ assert.equal(M.purchasePlan(g,run,{rows,now:until}).next?.object,secret);
+ g.owned.add('Chicken egg');
+ assert.equal(M.purchasePlan(g,run,{rows,now:until-1}).next?.object,secret);
+});
+
 test('managed purchase starts a new round without waiting for a distant minigame or bulk order',()=>{
  const {g,engine}=setup({purchase:'efficient',events:'idle',pantheon:'lineup',magic:'combo'},{bulk:100});
  g.ObjectsById.forEach(object=>{object.amount=0;});
@@ -88,16 +180,19 @@ test('managed purchase starts a new round without waiting for a distant minigame
 });
 
 test('full management buys a profitable interim upgrade once without abandoning an imminent savings target',()=>{
- const {g,engine}=setup({purchase:'efficient',ascension:'settle'});
+ const {g,engine}=setup({purchase:'efficient',ascension:'settle',pantheon:'lineup'});
  g.cookies=1000;
- g.cookiesPs=100;
- const target={id:'b:0',price:3000,delta:500,gain:500,eta:20,auto:true,affordable:false};
- const upgrade={id:'u:1',price:500,delta:50,gain:50,eta:0,auto:true,affordable:true};
+ g.cookiesPs=g.unbuffedCps=100;
+ g.Objects.Temple.amount=0;
+ g.Objects.Temple.getPrice=()=>3000;
+ const target={id:'b:'+g.Objects.Temple.id,price:3000,delta:500,gain:500,eta:20,score:26,auto:true,affordable:false};
+ const upgrade={id:'u:1',price:500,delta:50,gain:50,eta:0,score:10,auto:true,affordable:true};
  const run=M.execution(g,engine.c);
  assert.equal(C.purchasePlan(g,run,{rows:[target,upgrade]}).next,undefined);
  const plan=M.purchasePlan(g,run,{rows:[target,upgrade]});
  assert.equal(plan.next,upgrade);
- assert.equal(plan.target,target);
+ assert.equal(plan.target.id,target.id);
+ assert.equal(plan.bridge,true);
  assert(plan.targetSeconds<target.eta);
  assert.equal(M.purchasePlan(g,run,{rows:[target,upgrade],bridgedTarget:target.id}).next,undefined);
  assert.equal(M.purchasePlan(g,run,{rows:[target,{...upgrade,delta:1}]}).next,undefined);

@@ -39,11 +39,15 @@ function wrinklerMode(g,c){
  return m.wrinklers||(m.season&&seasonActivity(g,'wrinkler')?'drops':'');
 }
 function execution(g,c){
+ if(c.purchaseMode==='plan'&&c.purchasePlanSave&&c.purchasePlanSave!==g?.fullDate){
+  c={...c,purchaseMode:'efficient',target:''};
+ }
  const m=modes(g,c);
  if(!Object.keys(m).length)return c;
+ const planned=c.purchaseMode==='plan'&&c.purchasePlanSave===g.fullDate&&c.target;
  return{...c,
   ...(m.events?{click:true,clickMode:m.events==='burst'?'buff':'always',golden:true,deer:true,fortune:true,wrath:false}:{}),
-  ...(m.purchase?{purchase:true,purchaseMode:'efficient',target:'',bridgePurchase:false}:{}),
+  ...(m.purchase?{purchase:true,...(planned?{}:{purchaseMode:'efficient',target:'',bridgePurchase:false})}:{}),
   ...(m.garden?{harvest:true,plant:true,gardenMode:'seeds'}:{}),
   ...(m.magic?{cast:true}:{}),
   ...(m.pantheon?{pantheon:true,gods:c.managed.gods||[-1,-1,-1]}:{}),
@@ -62,37 +66,97 @@ function pantheonLineup(g,c){
  const candidates=advice.gods.filter(id=>id>=0&&!lineup.includes(id));
  return lineup.map(id=>id>=0?id:candidates.shift()??-1);
 }
+function nearPurchase(g,c,managed){
+ const canImprove=g.ascensionMode!==1&&!['noUpgrade','both'].includes(c.challenge);
+ const nearby=[];
+ for(const item of C.LUMP_UNLOCKS){
+  const object=g.Objects?.[item.building];
+  if(object?.amount===0&&(canImprove||object.level>0)&&
+     (C.managesLumps(g,c)||item.rules.some(rule=>managed[moduleForRule(rule)]))){
+   nearby.push({object,target:1,label:item.feature,minigame:true});
+  }
+ }
+ const office=canImprove&&managed.market==='development'&&officeTarget(g,c);
+ if(office){
+  const level=office.object.level,lumps=C.lumpBalance(g),keep=C.lumpBudget(g,c,office.object,office.level).reserve;
+  const required=(office.level-level)*(office.level+level+1)/2;
+  const sugar=C.managesLumps(g,c)&&c.lumpManagedMode==='growth'&&lumps!==null&&lumps-keep>=required?
+   C.lumpRoutePlan(g,c):null;
+  if(level>=office.level||sugar&&(!sugar.choice||sugar.choice.buildingId===office.object.id)){
+   nearby.push(office);
+  }
+ }
+ const dragon=canImprove&&managed.dragon&&C.has(g,'A crumbly egg')&&dragonTrainingTarget(g,c,managed.dragon);
+ if(dragon)nearby.push(dragon);
+ const goals=[];
+ for(const {object,target,label,minigame} of nearby){
+  const goal=C.buildingPurchase(g,c,object,target-object.amount);
+  if(!goal||goal.blocked)continue;
+  const seconds=C.purchaseDelay(g,c,goal,null,true);
+  if(seconds>120)continue;
+  const step=goal.qty>c.bulk?C.buildingPurchase(g,c,object,c.bulk):goal;
+  if(step)goals.push({goal,step,seconds,unlock:label,minigame:!!minigame});
+ }
+ return goals.sort((a,b)=>Number(b.minigame)-Number(a.minigame)||a.seconds-b.seconds||a.goal.price-b.goal.price)[0];
+}
+function keepingDropBonus(g,c,now=Date.now()){
+ const managed=modes(g,c);
+ if(!managed.purchase||!managed.season||c.purchaseMode!=='efficient'||
+    !C.has(g,"Cosmic beginner's luck")||C.has(g,'Heavenly chip secret')||
+    !(g.startDate>0&&now>=g.startDate&&now-g.startDate<300000))return false;
+ const worms=wrinklerMode(g,c)&&(g.elderWrath>0||g.wrinklers?.some(w=>w.type!==1&&w.phase>0));
+ if(g.season==='halloween')return !!worms&&missingDrops(g,g.halloweenDrops).length>0;
+ if(g.season==='easter')return (!!worms||c.golden&&!C.veil(g,c))&&missingDrops(g,g.easterEggs).length>0;
+ return g.season==='christmas'&&c.deer&&!C.veil(g,c)&&missingDrops(g,g.reindeerDrops).length>0;
+}
 function purchasePlan(g,c,options={}){
  const managed=modes(g,c);
- if(managed.purchase){
-  const plan=C.purchasePlan(g,c,{...options,managedBridge:managed.ascension==='settle'});
-  if(!plan.bridge&&plan.next?.functionPriority>0)return plan;
-  for(const item of C.LUMP_UNLOCKS){
-   const object=g.Objects?.[item.building];
-   if(!object||object.amount||object.locked||
-      !(C.managesLumps(g,c)||item.rules.some(rule=>managed[moduleForRule(rule)])))continue;
-   const id='b:'+object.id;
-   if(c.blocked.includes(id))continue;
-   const plan=C.purchasePlan(g,{...c,bulk:1,purchaseMode:'target',target:id},
-    {bridgedTarget:options.bridgedTarget});
-   if(plan.next||Number.isFinite(plan.seconds)&&plan.seconds<=120)return{...plan,unlock:item.feature};
-  }
-  const office=managed.market==='development'&&officeTarget(g,c);
-  const dragon=managed.dragon&&dragonTrainingTarget(g,c,managed.dragon);
-  for(const item of [office,dragon]){
-   if(!item||item.object.amount>=item.target||item.object.locked)continue;
-   const id='b:'+item.object.id;
-   if(c.blocked.includes(id))continue;
-   const bulk=Math.min(c.bulk,item.target-item.object.amount);
-   const plan=C.purchasePlan(g,{...c,bulk,purchaseMode:'target',target:id});
-   if(plan.next||Number.isFinite(plan.seconds)&&plan.seconds<=120)return{...plan,unlock:item.label};
-  }
-  if(!plan.next&&c.bulk>1&&g.BuildingsOwned<20){
-   return C.purchasePlan(g,{...c,bulk:1},{bridgedTarget:options.bridgedTarget});
-  }
-  return plan;
+ if(!managed.purchase||c.purchaseMode!=='efficient'||!C.ready(g))return C.purchasePlan(g,c,options);
+ const deferred=keepingDropBonus(g,c,options.now??Date.now());
+ const available=row=>!deferred||row.object?.name!=='Heavenly chip secret';
+ const rows=(options.rows??C.purchases(g,c)).filter(available);
+ let plan=C.purchasePlan(g,c,{rows,preferFunctions:false});
+ if(g.buyMode===-1||c.holdCombo&&C.clickBuff(g))return plan;
+ if(!plan.next&&c.bulk>1&&g.BuildingsOwned<20){
+  plan=C.purchasePlan(g,c,{rows:C.purchases(g,{...c,bulk:1}).filter(available),preferFunctions:false});
  }
- return C.purchasePlan(g,c,options);
+ const near=nearPurchase(g,c,managed);
+ const refill=C.passiveIncome(g,true);
+ const strategic=!near&&refill>0&&!C.veil(g,c)&&rows
+  .filter(row=>row.functionPriority>0&&!row.gain&&C.canAutoPurchase(c,row))
+  .map(row=>({row,seconds:C.purchaseDelay(g,c,row,null,true),recovery:row.price/refill}))
+  .filter(({seconds,recovery})=>seconds+recovery<=Math.min(120,plan.target?.score??Infinity))
+  .sort((a,b)=>a.seconds+a.recovery-b.seconds-b.recovery||b.row.functionPriority-a.row.functionPriority)[0];
+ const target=near?.goal||strategic?.row||plan.target;
+ const before=target?C.purchaseDelay(g,c,target,null,true):0;
+ const optionsNow=rows.filter(row=>row.id!==target?.id&&row.affordable&&C.canAutoPurchase(c,row)).map(row=>({
+  row,after:target?C.purchaseDelay(g,c,target,row,true):0
+ }));
+ const bridge=target&&managed.ascension==='settle'&&options.bridgedTarget!==target.id&&optionsNow
+  .filter(({row,after})=>row.delta>0&&after+1<before).sort((a,b)=>a.after-b.after||a.row.price-b.row.price)[0];
+ if(bridge)return{target,next:bridge.row,bridge:true,seconds:0,targetSeconds:bridge.after,
+  detail:'缩短'+(near?.unlock||target.name)+'的预计等待 · '+(Number.isFinite(before)?C.time(before)+' → ':'')+C.time(bridge.after)};
+ const quick=optionsNow.filter(({row,after})=>{
+  if(!(row.functionPriority>0)||C.veil(g,c)&&!row.delta)return false;
+  const cheap=row.price<=Math.max(0,g.cookies-row.keep)*.05||row.price<=30*refill;
+  return !target||cheap&&Number.isFinite(after)&&
+   (after<=before||row.delta>0&&after<=before+1&&row.price<=row.delta/Math.max(1,C.cpsBuff(g)));
+ }).sort((a,b)=>a.after-b.after||a.row.pp-b.row.pp||b.row.functionPriority-a.row.functionPriority||a.row.price-b.row.price)[0];
+ if(quick)return{target:quick.row,next:quick.row,seconds:0,detail:'关键功能升级 · 当前预算允许提前购买'};
+ if(near){
+  const {goal,step,seconds,unlock}=near;
+  return{target:step,next:step.affordable?step:undefined,
+   seconds:step.affordable?0:C.purchaseDelay(g,c,step,null,true),unlock,
+   detail:'准备'+unlock+' · '+(seconds>0?'整步预计 '+C.time(seconds):'预算已足')+
+    (goal.qty>step.qty?' · 还需 '+goal.qty+' 个':'')};
+ }
+ if(strategic){
+  const {row,seconds}=strategic;
+  return{target:row,next:row.affordable?row:undefined,seconds,
+   detail:row.affordable?'功能升级 · 花费可由当前产量短时间补回':'为功能升级预留预算 · 约 '+C.time(seconds)};
+ }
+ if(!plan.target&&deferred)return{reason:'保留开局掉落加成 · 掉落结束或开局满 5 分钟后恢复声望采购'};
+ return plan;
 }
 
 function spellPlan(g,c,lastCast,now=Date.now(),holdSince=now){
@@ -801,7 +865,7 @@ function seasonPlan(g,c){
  return{reason:'等待季节切换器解锁'};
 }
 
-return{configured,modes,autoAscension,pending,active,owner,moduleForRule,execution,pantheonLineup,purchasePlan,spellPlan,gardenPlan,
+return{configured,modes,autoAscension,pending,active,owner,moduleForRule,execution,pantheonLineup,purchasePlan,keepingDropBonus,spellPlan,gardenPlan,
  marketOrder,marketDevelopment,marketLoanPlan,wrinklerMode,wrinklerPlan,dragonPlan,dragonDrops,dragonRewardStatus,
  growthAura,seasonRewards,seasonPlan,halloweenResearchNeeded,
  heavenlyBudget,ascensionPlan,ascensionCombo,ascensionPrep,ascensionPrepCost,permanentSlots,researchPlan,

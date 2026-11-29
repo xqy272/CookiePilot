@@ -1,7 +1,7 @@
 /* Cookie Pilot 2 · MIT · pure analysis, never mutates the game. */
 (function(root,factory){const api=factory();if(typeof module==='object'&&module.exports)module.exports=api;else root.CookiePilotCore2=api;})(globalThis,function(){
 'use strict';
-const VERSION='3.2.1', SUPPORTED='2.058';
+const VERSION='3.2.2', SUPPORTED='2.058';
 const AUTO=['click','golden','wrath','deer','fortune','purchase','harvest','plant','trade','cast','lump','lumpLevel','lumpManaged','wrinkler','pet','dragon','season','pantheon','aura','godzamok'];
 const MANAGED_MODES={
  events:['idle','burst'],purchase:['efficient'],garden:['seeds','cycle'],magic:['yield','combo'],pantheon:['lineup'],
@@ -16,7 +16,7 @@ const LUMP_UNLOCKS=[
  {building:'Bank',feature:'股市',rules:['trade'],reason:'解锁交易、仓储和办公室。'}
 ];
 const FARM_TILES=[4,6,9,12,16,20,25,30,36];
-const defaults={schema:2,theme:'system',density:'comfortable',challenge:'none',open:false,background:false,remember:false,ads:true,protectVeil:true,alerts:true,sound:false,rate:20,clickMode:'always',reserveMode:'none',reserve:0,holdCombo:true,purchaseMode:'efficient',bridgePurchase:false,target:'',blocked:[],maxBuilding:10000,bulk:1,
+const defaults={schema:2,theme:'system',density:'comfortable',challenge:'none',open:false,background:false,remember:false,ads:true,protectVeil:true,alerts:true,sound:false,rate:20,clickMode:'always',reserveMode:'none',reserve:0,holdCombo:true,purchaseMode:'efficient',bridgePurchase:false,target:'',purchasePlanSave:0,blocked:[],maxBuilding:10000,bulk:1,
 gardenMode:'seeds',seedA:'bakerWheat',seedB:'thumbcorn',gardenSpend:10,protectedTiles:[],replantLayout:'rows',harvestBuff:1,
  gardenAutoSoil:true,gardenCrop:'auto',
 spell:'hand of fate',castCondition:'frenzy',maxFail:15,magicReserve:0,prediction:false,predictOnlyGood:true,castCooldown:60,comboWait:240,
@@ -56,6 +56,9 @@ function config(input={},startup=false){
  const enums={theme:['system','dark','light'],density:['comfortable','compact'],challenge:['none','noClick','noUpgrade','both'],clickMode:['always','buff'],reserveMode:['none','lucky','frenzy','custom'],purchaseMode:['efficient','target','plan'],gardenMode:['seeds','mature','buff'],replantLayout:['rows','checker','fill'],castCondition:['mana','full','frenzy','click'],updateChannel:['stable','beta'],seasonTarget:['','christmas','easter','halloween','valentines','fools']};
  for(const[k,values]of Object.entries(enums))if(values.includes(input[k]))c[k]=input[k];
  for(const k of ['seedA','seedB','target','spell','heavenlyTarget'])if(typeof input[k]==='string')c[k]=input[k].slice(0,150);
+ if(c.purchaseMode==='plan'&&c.target&&Number.isSafeInteger(input.purchasePlanSave)&&input.purchasePlanSave>0){
+  c.purchasePlanSave=input.purchasePlanSave;
+ }
  for(const k of ['blocked','protectedTiles','godzamokBuildings'])if(Array.isArray(input[k]))c[k]=[...new Set(input[k].filter(x=>typeof x==='string'||Number.isInteger(x)))].slice(0,1000);
  if(Array.isArray(input.gods))c.gods=[0,1,2].map(i=>Math.floor(clamp(input.gods[i],-1,30,-1)));
  c.managed=managementConfig(input.managed);
@@ -130,18 +133,19 @@ function productionClickShare(g){
 const flat={'Specialized chocolate chips':1.01,'Designer cocoa beans':1.02,'Underworld ovens':1.03,'Exotic nuts':1.04,'Arcane sugar':1.05,'Increased merriness':1.15,'Improved jolliness':1.15,'A lump of coal':1.01,'An itchy sweater':1.01,"Santa's dominion":1.2,'Fortune #100':1.01,'Fortune #101':1.07,'Dragon scale':1.03,'Wrinkler ambergris':1.06};
 const useful=new Set(['Lucky day','Serendipity','Get lucky','Heavenly luck','Golden goose egg','Omelette','Fortune cookies']);
 const goldenUpgrades=['Lucky day','Serendipity','Get lucky','Golden goose egg'];
-const prestigePower=['Heavenly chip secret','Heavenly cookie stand','Heavenly bakery','Heavenly confectionery','Heavenly key'];
+const prestigePower={'Heavenly chip secret':.05,'Heavenly cookie stand':.20,'Heavenly bakery':.25,
+ 'Heavenly confectionery':.25,'Heavenly key':.25};
 function functionalPriority(g,c,name){
  if((c.golden||c.wrath)&&goldenUpgrades.includes(name))return 100-goldenUpgrades.indexOf(name);
  if(c.golden&&g.season==='easter'&&name==='Omelette')return 90;
- if(g.prestige>0&&prestigePower.includes(name))return 80-prestigePower.indexOf(name);
+ if(g.prestige>0&&g.ascensionMode!==1&&Object.hasOwn(prestigePower,name))return 80;
  return 0;
 }
 const dangerous=new Set(['Chocolate egg','One mind','Communal brainsweep','Elder Pact','Bingo center/Research facility','Elder Pledge','Elder Covenant','Revoke Elder Covenant','Sugar frenzy','Sacrificial rolling pins']);
 function upgradeClass(g,u){
  if(!u||u.bought||!u.unlocked)return'不可购买';if(u.isVaulted?.()||g.vault?.includes(u.id))return'保险库保护';
  if(u.priceLumps>0||u.pool==='prestige'||u.pool==='toggle'||u.pool==='tech'||u.pool==='debug'||u.clickFunction||u.choicesFunction||dangerous.has(u.name))return'特殊操作';
- if(useful.has(u.name)||prestigePower.includes(u.name))return'功能升级';
+ if(useful.has(u.name)||Object.hasOwn(prestigePower,u.name))return'功能升级';
  if(kittens[u.name]||fingers.includes(u.name)||mice.includes(u.name)||u.name==='Fortune #104'||flat[u.name]||u.buildingTie||u.buildingTie1||u.pool==='cookie'&&typeof u.power==='number'||(g.GrandmaSynergies||[]).includes(u.name)||['Reinforced index finger','Carpal tunnel prevention cream','Ambidextrous','Ritual rolling pins','Naughty list','Elderwort biscuits'].includes(u.name))return'收益估算';
  return'需人工判断';
 }
@@ -150,6 +154,14 @@ function estimate(g,change){
  const H=n=>has(g,n)||buy?.name===n;
  const amount=o=>num(o?.amount)+(build&&o===build?qty:0), objs=g.ObjectsById||[], cursor=g.Objects?.Cursor, grandma=g.Objects?.Grandma;
  const currentCps=num(g.cookiesPs), currentClick=num(g.computedMouseCps), all=num(g.BuildingsOwned,objs.reduce((s,o)=>s+o.amount,0));
+ if(Object.hasOwn(prestigePower,buy?.name)){
+  const lucky=['Lucky digit','Lucky number','Lucky payout'].filter(name=>has(g,name)).length;
+  const scale=(1+.05*aura(g,'Dragon God'))*1.01**lucky*({1:.7,2:.8,3:.9}[g.hasGod?.('creation')]||1);
+  const power=g.ascensionMode===1||has(g,buy.name)?0:Math.max(0,num(g.prestige)*.01*num(g.heavenlyPower,1));
+  const owned=Object.entries(prestigePower).reduce((sum,[name,share])=>sum+(has(g,name)?share:0),0);
+  const gain=power*scale*prestigePower[buy.name]/(1+power*scale*owned);
+  return{delta:currentCps*gain,click:currentClick*productionClickShare(g)*gain,quality:'按原版声望倍率估算增产'};
+ }
  const tier=(o,fn,amt)=>{let m=1;for(const u of Object.values(o.tieredUpgrades||{})){const t=g.Tiers?.[u.tier];if(t&&!t.special&&fn(u.name))m*=2+(g.ascensionMode!==1&&fn(o.unshackleUpgrade)&&fn(t.unshackleUpgrade)?o.id===1?.5:(20-o.id)*.1:0);}for(const u of o.synergies||[])if(fn(u.name))m*=u.buildingTie1===o?1+.05*amt(u.buildingTie2):1+.001*amt(u.buildingTie1);if(o.fortune&&fn(o.fortune.name))m*=1.07;if(o.grandma&&fn(o.grandma.name))m*=1+amt(grandma)*.01/(o.id-1);return m;};
  let base=0;
  for(const o of objs){
@@ -181,51 +193,78 @@ function estimate(g,change){
  const clickRatio=clickCalc(H,Math.max(0,currentCps+delta),all+(build?qty:0)-amount(cursor))/Math.max(1e-300,clickCalc(n=>has(g,n),currentCps,all-num(cursor?.amount)));
  return{delta:Math.max(0,delta),click:Math.max(0,currentClick*(clickRatio-1)),quality:'包含层级、协同、奶猫与部分里程碑的估算'};
 }
-function purchases(g,c){
- if(!ready(g))return[];const income=passiveIncome(g);const rows=[];
- for(const o of g.ObjectsById||[]){if(o.locked||o.amount>=c.maxBuilding)continue;const qty=Math.min(c.bulk,c.maxBuilding-o.amount);let price=qty===1?o.getPrice():o.getSumPrice?.(qty);if(!Number.isFinite(price))continue;rows.push({id:'b:'+o.id,name:o.dname||o.name,kind:'建筑',object:o,qty,price,...estimate(g,{building:o,qty}),auto:true});}
- for(const u of g.UpgradesInStore||[]){const cls=upgradeClass(g,u);if(['不可购买','保险库保护'].includes(cls))continue;let price=u.getPrice?.();if(!Number.isFinite(price))continue;const auto=['收益估算','功能升级'].includes(cls);rows.push({id:'u:'+u.id,name:u.dname||u.name,kind:cls,object:u,qty:1,price,...(auto?estimate(g,{upgrade:u}):{delta:0,click:0}),auto});}
- for(const r of rows){
-  r.blocked=c.blocked.includes(r.id);
-   const clickRate=c.click&&(c.clickMode!=='buff'||clickBuff(g))&&!['noClick','both'].includes(c.challenge)
-    ?clamp(c.effectiveRate,0,c.rate,c.rate):0;
-   r.gain=r.delta+r.click*clickRate;
-  r.keep=reserve(g,c,num(r.delta));
-  r.shortfall=Math.max(0,r.price+r.keep-g.cookies);
-  r.eta=waitTime(r.shortfall,income);
-  r.pp=r.gain>0?r.price/r.gain:Infinity;
-  r.score=r.eta+r.pp;
-  r.affordable=r.shortfall===0;
-  r.priority=c.target===r.id;
-   r.functionPriority=r.kind==='功能升级'?functionalPriority(g,c,r.object.name):0;
- }
-  return rows.sort((a,b)=>(b.priority-a.priority)||((a.blocked?1:0)-(b.blocked?1:0))||
-   (Number(b.affordable)*(b.functionPriority||0)-Number(a.affordable)*(a.functionPriority||0))||a.score-b.score||a.price-b.price);
+function purchaseRow(g,c,row){
+ const clickRate=c.click&&(c.clickMode!=='buff'||clickBuff(g))&&!['noClick','both'].includes(c.challenge)
+  ?clamp(c.effectiveRate,0,c.rate,c.rate):0;
+ const gain=row.delta+row.click*clickRate,keep=reserve(g,c,num(row.delta));
+ const shortfall=Math.max(0,row.price-(g.cookies-keep));
+ const eta=waitTime(shortfall,passiveIncome(g)),pp=gain>0?row.price/gain:Infinity;
+ return{...row,gain,keep,shortfall,eta,pp,score:eta+pp,affordable:shortfall===0,blocked:c.blocked.includes(row.id),
+  priority:c.target===row.id,functionPriority:row.kind==='功能升级'?functionalPriority(g,c,row.object.name):0};
 }
-const passiveIncome=g=>Math.max(0,num(g.cookiesPs)*(1-num(g.cpsSucked)));
+function buildingPurchase(g,c,object,qty){
+ if(object.locked||qty<1||qty>c.maxBuilding-object.amount)return null;
+ // The game rounds each unit at checkout, while the sum quote is rounded once.
+ const price=qty===1?object.getPrice():object.getSumPrice?.(qty)+qty-1;
+ if(!Number.isFinite(price)||price<0)return null;
+ return purchaseRow(g,c,{id:'b:'+object.id,name:object.dname||object.name,kind:'建筑',object,qty,price,
+  ...estimate(g,{building:object,qty}),auto:true});
+}
+function purchases(g,c){
+ if(!ready(g))return[];
+ const rows=[];
+ for(const object of g.ObjectsById||[]){
+  const row=buildingPurchase(g,c,object,Math.min(c.bulk,c.maxBuilding-object.amount));
+  if(row)rows.push(row);
+ }
+ for(const upgrade of g.UpgradesInStore||[]){
+  const kind=upgradeClass(g,upgrade);
+  if(['不可购买','保险库保护'].includes(kind))continue;
+  const price=upgrade.getPrice?.();
+  if(!Number.isFinite(price)||price<0)continue;
+  const auto=['收益估算','功能升级'].includes(kind);
+  rows.push(purchaseRow(g,c,{id:'u:'+upgrade.id,name:upgrade.dname||upgrade.name,kind,object:upgrade,qty:1,price,
+   ...(auto?estimate(g,{upgrade}):{delta:0,click:0}),auto}));
+ }
+ return rows.sort((a,b)=>(b.priority-a.priority)||(Number(a.blocked)-Number(b.blocked))||
+  (Number(b.affordable)*b.functionPriority-Number(a.affordable)*a.functionPriority)||economicOrder(a,b));
+}
+const economicOrder=(a,b)=>a.score-b.score||a.price-b.price;
+const keptIncome=g=>Math.max(0,1-num(g.cpsSucked));
+function passiveIncome(g,stable=false){
+ const cps=num(g.cookiesPs);
+ const baseline=stable?Math.min(cps,num(g.unbuffedCps,cps)):cps;
+ return Math.max(0,baseline)*keptIncome(g);
+}
 const waitTime=(shortfall,income)=>shortfall<=0?0:income>0?shortfall/income:Infinity;
-function purchasePlan(g,c,{rows=purchases(g,c),bridgedTarget='',managedBridge=false}={}){
- const noUpgrades=['noUpgrade','both'].includes(c.challenge);
- const eligible=row=>row.auto&&!row.blocked&&(!noUpgrades||row.id.startsWith('b:'));
+function purchaseDelay(g,c,target,interim,stable=false){
+ const gain=num(interim?.delta);
+ const keep=reserve(g,c,num(target.delta)+gain);
+ const available=g.cookies-keep-num(interim?.price);
+ const bonus=stable?gain/Math.max(1,cpsBuff(g)):gain;
+ return waitTime(target.price-available,passiveIncome(g,stable)+bonus*keptIncome(g));
+}
+const canAutoPurchase=(c,row)=>row.auto&&!row.blocked&&
+ (!['noUpgrade','both'].includes(c.challenge)||row.id.startsWith('b:'));
+function purchasePlan(g,c,{rows=purchases(g,c),bridgedTarget='',preferFunctions=true}={}){
+ const ranked=preferFunctions?rows:[...rows].sort(economicOrder);
+ const eligible=row=>canAutoPurchase(c,row);
  const target=c.purchaseMode==='efficient'
-   ?rows.find(row=>eligible(row)&&(row.gain>0||row.priority||row.affordable&&row.functionPriority>0))||
-    rows.find(row=>eligible(row)&&row.functionPriority>0)
+   ?ranked.find(row=>eligible(row)&&(row.gain>0||row.priority||preferFunctions&&row.affordable&&row.functionPriority>0))||
+    (preferFunctions?ranked.find(row=>eligible(row)&&row.functionPriority>0):undefined)
   :rows.find(row=>row.id===c.target);
  if(!target)return{reason:'等待可评估候选或指定目标'};
- if(!eligible(target))return{target,reason:noUpgrades&&target.id.startsWith('u:')?'无升级挑战保护：目标升级已暂停':'目标受保护，需要手动购买'};
+ if(!eligible(target))return{target,reason:['noUpgrade','both'].includes(c.challenge)&&target.id.startsWith('u:')?
+  '无升级挑战保护：目标升级已暂停':'目标受保护，需要手动购买'};
  if(g.buyMode===-1)return{target,reason:'商店处于出售模式'};
  if(c.holdCombo&&clickBuff(g))return{target,reason:'爆发期间保留资源'};
  if(target.affordable)return{target,next:target,seconds:0};
- const income=passiveIncome(g);
- if((c.bridgePurchase||managedBridge)&&bridgedTarget!==target.id&&income>0){
+ if(c.bridgePurchase&&bridgedTarget!==target.id&&passiveIncome(g)>0){
   let best,seconds=target.eta;
   for(const candidate of rows){
-   if((!managedBridge&&!candidate.id.startsWith('b:'))||candidate.id===target.id||
+   if(!candidate.id.startsWith('b:')||candidate.id===target.id||
       !eligible(candidate)||!candidate.affordable||!(candidate.delta>0))continue;
-   const held=reserve(g,c,num(target.delta)+candidate.delta);
-   const missing=target.price+held-(g.cookies-candidate.price);
-   const after=income+candidate.delta*Math.max(0,1-num(g.cpsSucked));
-   const eta=waitTime(missing,after);
+   const eta=purchaseDelay(g,c,target,candidate);
    if(eta+1<seconds){best=candidate;seconds=eta;}
   }
   if(best)return{target,next:best,seconds:0,bridge:true,targetSeconds:seconds};
@@ -493,5 +532,5 @@ function wrinklerValue(g,w){let v=w.sucked*1.1*(w.type===1?3:1)*(1+.2*aura(g,'Dr
 function prestige(g){const before=num(g.HowMuchPrestige?.(g.cookiesReset)),after=num(g.HowMuchPrestige?.(num(g.cookiesReset)+num(g.cookiesEarned)));return Math.max(0,Math.floor(after)-Math.floor(before));}
 function semver(s){if(!/^\d+\.\d+\.\d+(?:-(?:beta|rc)\.\d+)?$/.test(s))throw Error('无效版本号');return s.split(/[.\-]/).map(x=>/^\d+$/.test(x)?Number(x):x);}
 function newer(a,b){const x=semver(a),y=semver(b);for(let i=0;i<3;i++)if(x[i]!==y[i])return x[i]>y[i];if(x.length===3||y.length===3)return x.length===3&&y.length>3;return (x[3]===y[3]?x[4]>y[4]:x[3]==='rc');}
-return{VERSION,SUPPORTED,AUTO,MANAGED_MODES,defaults,config,migrate,num,clamp,has,aura,mini,ready,compatible,gate,veil,clickBuff,cpsBuff,reserve,fmt,time,escape,plain,upgradeClass,estimate,productionClickShare,purchases,purchasePlan,manaSeconds,castPlan,rng,forecast,garden,harvestTargets,tileName,LUMP_BAKING_CAP,LUMP_UNLOCKS,FARM_TILES,lumpBalance,lumpBudget,lumpOpenings,lumpAdvice,lumpWindow,lumpPlan,managesLumps,collectsLumps,lumpRoutePlan,pantheonAdvice,pantheonPlan,mutations,layout,plantingPlan,market,wrinklerValue,prestige,semver,newer};
+return{VERSION,SUPPORTED,AUTO,MANAGED_MODES,defaults,config,migrate,num,clamp,has,aura,mini,ready,compatible,gate,veil,clickBuff,cpsBuff,reserve,fmt,time,escape,plain,upgradeClass,estimate,productionClickShare,purchases,purchasePlan,buildingPurchase,canAutoPurchase,passiveIncome,purchaseDelay,manaSeconds,castPlan,rng,forecast,garden,harvestTargets,tileName,LUMP_BAKING_CAP,LUMP_UNLOCKS,FARM_TILES,lumpBalance,lumpBudget,lumpOpenings,lumpAdvice,lumpWindow,lumpPlan,managesLumps,collectsLumps,lumpRoutePlan,pantheonAdvice,pantheonPlan,mutations,layout,plantingPlan,market,wrinklerValue,prestige,semver,newer};
 });

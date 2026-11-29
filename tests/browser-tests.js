@@ -249,8 +249,16 @@ button.onclick=async()=>{button.disabled=true;out.textContent='正在运行独�
   const confirmation=root().getElementById('confirm-text').textContent;
   assert(confirmation.includes(row.name)&&confirmation.includes('按预计回本继续采购'),'没有说明采购范围或完成后的策略');
   click('#confirm-ok');
-  assert(e.c.target===row.id&&e.c.purchaseMode==='plan'&&e.c.purchase,'目标未交接');
+  assert(e.c.target===row.id&&e.c.purchaseMode==='plan'&&e.c.purchase&&e.c.purchasePlanSave===g.fullDate,'目标未交接');
   e.set({purchase:false,target:'',purchaseMode:'efficient'});
+  const previous=e.c.managed;
+  try{
+   e.set({managed:{saveId:g.fullDate,modes:{purchase:'efficient'}}});
+   click(`[data-action="target"][data-arg="${row.id}"]`);
+   click('#confirm-ok');
+   assert(e.planPurchase().target?.id===row.id,'托管覆盖了刚确认的采购目标');
+   assert(root().getElementById('main').textContent.includes('采购下一步 · '+row.name),'未显示实际执行目标');
+  }finally{e.set({managed:previous,purchase:false,target:'',purchaseMode:'efficient'});}
  });
  await test('更新入口支持检查与查看新版',async()=>{
   const fetchBefore=window.fetch;

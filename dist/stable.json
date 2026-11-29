@@ -1,12 +1,12 @@
 {
   "schema": 1,
-  "version": "3.2.1",
+  "version": "3.2.2",
   "channel": "stable",
   "gameVersions": [
     "2.058"
   ],
-  "notes": "修复全程挂机的采购顺序，优先买入符合预算的天堂碎片秘密等关键功能升级。",
+  "notes": "采购根据实际声望增产、目标总价和预计等待安排顺序。规划台显示下一笔及原因。",
   "userscript": "https://raw.githubusercontent.com/xqy272/CookiePilot/main/dist/stable.user.js",
-  "zip": "https://github.com/xqy272/CookiePilot/releases/download/v3.2.1/CookiePilot-v3.2.1.zip",
-  "sha256": "081675645485547153fccae7eb4c314521d24d1fc791661469038467a90cae6f"
+  "zip": "https://github.com/xqy272/CookiePilot/releases/download/v3.2.2/CookiePilot-v3.2.2.zip",
+  "sha256": "eea49b453cdcd0d496333499c0bcf6a2a4d7a54d6cf5eb25edd09a30bb0c6aa0"
 }
