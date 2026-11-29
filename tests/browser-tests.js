@@ -260,6 +260,44 @@ button.onclick=async()=>{button.disabled=true;out.textContent='正在运行独�
    assert(root().getElementById('main').textContent.includes('采购下一步 · '+row.name),'未显示实际执行目标');
   }finally{e.set({managed:previous,purchase:false,target:'',purchaseMode:'efficient'});}
  });
+ await test('统一预算的队列显示实际下一笔及等待预算的候选',async()=>{
+  const original=window.Game,previous=structuredClone(e.c),wasPaused=e.paused;
+  const run=window.Game=makePilotFixture();
+  const temple=run.Objects.Temple,bonusName='Increased merriness';
+  temple.amount=0;
+  temple.getPrice=()=>950;
+  run.cookies=1000;
+  run.cookiesPs=run.unbuffedCps=100;
+  run.santaDrops=[bonusName];
+  run.reindeerDrops=run.easterEggs=run.halloweenDrops=run.heartDrops=[];
+  const bonus=run.Upgrades[bonusName]={id:9997,name:bonusName,pool:'',unlocked:1,bought:0,getPrice:()=>300,
+   buy(){run.Spend(300);this.bought=1;run.owned.add(this.name);}};
+  try{
+   e.setPaused(true);
+   e.next.slow=Date.now()+60000;
+   e.set({...Object.fromEntries(CookiePilotCore2.AUTO.map(key=>[key,false])),
+    remember:true,bulk:1,reserveMode:'none',challenge:'none',
+    managed:{saveId:run.fullDate,modes:{purchase:'efficient',season:'collection',ascension:'settle'}},
+    purchaseMode:'plan',target:'b:'+temple.id,purchasePlanSave:run.fullDate});
+   e.setPaused(false);
+   await waitFor(()=>e.locked,'未取得规划测试存档的执行锁');
+   page('overview');
+   click('[data-action="navigate"][data-arg="queue"]');
+   assert(root().querySelector('[aria-label="预计执行"]').textContent.includes('买入 神庙'),'执行队列未选择神庙');
+   assert(root().querySelector('[aria-label="可用候选"]').textContent.includes('等待当前目标的预算'),'候选花费未显示预算约束');
+   assert(e.planEconomy().action?.rule==='purchase','就绪动作未选择采购');
+   e.pulse(Date.now()+61000);
+   assert(temple.amount===1&&run.cookies===50&&!bonus.bought,
+    '实际操作与执行队列不一致 · 神庙 '+temple.amount+' · 库存 '+run.cookies+' · '+(e.states.purchase||'尚未采购'));
+  }finally{
+   e.setPaused(true);
+   e.clearPending(run);
+   e.next={};
+   window.Game=original;
+   e.set(previous);
+   e.setPaused(wasPaused);
+  }
+ });
  await test('更新入口支持检查与查看新版',async()=>{
   const fetchBefore=window.fetch;
   try{

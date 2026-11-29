@@ -1,12 +1,12 @@
 {
   "schema": 1,
-  "version": "3.2.2",
+  "version": "3.3.0",
   "channel": "stable",
   "gameVersions": [
     "2.058"
   ],
-  "notes": "采购根据实际声望增产、目标总价和预计等待安排顺序。规划台显示下一笔及原因。",
+  "notes": "全程挂机统一目标与预算，规划转生前作物收获及后期天堂升级。",
   "userscript": "https://raw.githubusercontent.com/xqy272/CookiePilot/main/dist/stable.user.js",
-  "zip": "https://github.com/xqy272/CookiePilot/releases/download/v3.2.2/CookiePilot-v3.2.2.zip",
-  "sha256": "eea49b453cdcd0d496333499c0bcf6a2a4d7a54d6cf5eb25edd09a30bb0c6aa0"
+  "zip": "https://github.com/xqy272/CookiePilot/releases/download/v3.3.0/CookiePilot-v3.3.0.zip",
+  "sha256": "5c718e9bf73b812f2babd639446081a68b1a34fee9a186b42f559d83e95dcaa5"
 }

@@ -10,6 +10,7 @@ const ASCENT='cookie-pilot:ascent:v3',REBUY='cookie-pilot:rebuy:v3',DIAGNOSTICS=
 const sharedKeys=['lump','lumpGoal','lumpReserveMode','lumpReserve','lumpLevel','lumpManaged','lumpManagedSave','lumpManagedMode',
  'managed','ascendTarget','ascendCombo','comboWait','challenge','protectShiny','background','remember',
  'blocked','protectedTiles','reserveMode','reserve','maxBuilding','purchaseMode','target','purchasePlanSave','bridgePurchase',
+ 'seasonTarget','aura0','aura1',
  'marketOfficeCap','marketCursorKeep','marketBrokerCap','marketLoan','marketLoanSave','marketBudget',
  'gardenAutoSoil','gardenCrop','gardenSpend','harvestBuff'];
 const roundKey=g=>g?.fullDate&&g?.startDate?[g.fullDate,g.startDate,g.seed].join(':'):'';
@@ -30,6 +31,10 @@ class Engine{
   this.throttled=false;
   this.clickSample={at:Date.now(),total:0,rate:0};
   this.bridgedTarget='';
+  this.economyRetry=new Map();
+  this.economyRetryAt=0;
+  this.economyWorked={};
+  this.primaryStreak=0;
   this.startupHold=false;
   this.magicHold=null;
   this.rebuyRound='';
@@ -171,10 +176,16 @@ class Engine{
  pulse(now=Date.now()){
   if(this.disposed)return;
   if(C.ready(this.g)&&this.savedVersion!==C.VERSION&&!this.g.OnAscend&&!this.g.AscendTimer){try{this.backup('升级前设置与存档',true);this.savedVersion=C.VERSION;this.persist();this.log('已迁移至 '+C.VERSION);}catch(e){this.paused=true;this.state('system','迁移备份失败');}}
+   let settling=false;
    if(now>=(this.next.recovery||0)){
     this.next.recovery=now+1000;
     this.loadRebuy();
-    if(this.advancePending(now))return;
+    if(this.advancePending(now)){
+     const g=this.g;
+     if(!M.coordinated(g,this.c)||!this.ascentJob(g)||g.OnAscend||g.AscendTimer||g.ReincarnateTimer||
+        this.rebuyTargets.length)return;
+     settling=true;
+    }
    }
    if(this.rebuyTargets.length||this.g?.OnAscend&&this.ascentJob(this.g))return;
    this.sampleMarket();
@@ -220,13 +231,16 @@ class Engine{
    }
    return this.state('fortune','等待幸运新闻');
   },c);
+  if(settling)return;
   if(now>=(this.next.slow||0)){
    this.next.slow=now+1000;
    if(M.configured(this.c))this.syncSharedSettings();
    const g=this.g;
    this.checkMilestones(g);
    if(this.considerAscension(g,now))return;
+   const coordinated=M.coordinated(g,this.c);
     for(const[k,fn]of [['godzamok',this.godzamok],['cast',this.cast],['research',this.research],['season',this.season],['purchase',this.purchase],['harvest',this.harvest],['plant',this.plant],['trade',this.trade],['lump',this.lump],['lumpManaged',this.lumpManaged],['lumpLevel',this.lumpLevel],['wrinkler',this.wrinkler],['pet',this.pet],['dragon',this.dragon],['pantheon',this.pantheon],['aura',this.aura]]){
+    if(coordinated&&M.economyRules.has(k))continue;
     if(k==='lump'&&C.managesLumps(g,this.c))continue;
     if(k==='harvest'&&M.modes(g,this.c).garden)continue;
     const run=M.execution(g,this.c);
@@ -234,6 +248,7 @@ class Engine{
      this.attempt(k,()=>fn.call(this,run,now),config);
      if(this.rebuyTargets.length)break;
    }
+   if(coordinated&&!this.rebuyTargets.length)this.executeEconomy(g,now);
     this.checkpointDiagnostics(now);
   }
   if(C.ready(this.g)&&!this.g.OnAscend&&!this.g.AscendTimer&&!this.g.promptOn&&now-this.lastBackup>=this.c.backupMinutes*60000){try{this.backup('自动快照');}catch(e){this.lastBackup=now;this.log('自动备份失败：'+e.message);}}
@@ -276,7 +291,7 @@ class Engine{
   if(!M.autoAscension(M.modes(g,this.c).ascension)||this.ascentJob(g)||C.gate(g,this.c,this.env())||this.readRecord(PAUSE)===true)return false;
   if(this.c.challenge!=='none')return this.state('ascension','挑战保护：暂停自动转生');
   if(this.hooks.exclusive?.()===false)return this.state('ascension','自动转生需要浏览器独占锁');
-  const plan=M.ascensionPlan(g,this.c);
+  const plan=this.planAscension(this.c,now);
   if(!plan.ready)return this.state('ascension',plan.reason);
   try{
    const run=M.execution(g,this.c);
@@ -332,7 +347,7 @@ class Engine{
   if(g.ascensionMode===1||g.nextAscensionMode||this.c.challenge!=='none')return this.state('ascension','挑战保护：暂停自动转生');
   if(C.clickBuff(g))return this.state('ascension','等待本次点击爆发结束');
   if(this.c.protectShiny&&g.wrinklers?.some(w=>w.type===1&&w.phase>0))return this.state('ascension','检测到闪光皱纹虫，等待玩家处理');
-  const budget=M.heavenlyBudget(g,job.names);
+  const budget=M.heavenlyBudget(g,job.names,this.c);
   if(budget.error)throw Error(budget.error);
   const gained=C.prestige(g);
   if(gained<Math.max(job.target,this.c.ascendTarget)||gained+C.num(g.heavenlyChips)<budget.cost){
@@ -452,6 +467,18 @@ class Engine{
    return true;
   }
   if(market?.waiting)this.log('转生前 · 部分股市仓位在等待期间无法成交');
+  if(!job.gardenDone&&!job.gardenWaitChecked){
+   job.gardenWait=M.ascensionHarvestWait(g,c,now);
+   job.gardenWaitChecked=true;
+   this.saveAscent(g,job);
+  }
+  if(job.gardenWait&&!job.gardenDone){
+   const wait=M.ascensionHarvestWait(g,c,now,job.gardenWait);
+   if(wait){
+    this.state('ascension',wait.title+' · '+C.time((wait.until-now)/1000));
+    return true;
+   }
+  }
   const egg=!job.eggSkipped&&M.chocolateEggPlan(g,c);
   if(!egg)return false;
   const before=g.cookies,baked=g.cookiesEarned;
@@ -470,7 +497,7 @@ class Engine{
  finishAscension(g,job){
   if(job.phase==='prepare')throw Error('处于手动转生界面，请核对当前任务');
   if(g.nextAscensionMode||this.c.challenge!=='none')throw Error('当前已选择挑战模式');
-  const {rows,cost,error}=M.heavenlyBudget(g,job.names);
+  const {rows,cost,error}=M.heavenlyBudget(g,job.names,this.c);
   if(error||cost>C.num(g.heavenlyChips))throw Error(error||'实际天堂筹码低于已计划预算');
   if(rows.length){
    const {upgrade,price}=rows[0];
@@ -499,12 +526,71 @@ class Engine{
   if(g.OnAscend)throw Error('游戏未确认开始新一轮');
   return true;
  }
+ planAscension(c=this.c,now=Date.now()){
+  const g=this.g,plan=M.ascensionPlan(g,c);
+  if(!plan.ready||!M.coordinated(g,c))return plan;
+  const run=M.execution(g,c);
+  if(run.purchaseMode==='plan'&&run.purchasePlanSave===g.fullDate&&run.purchase){
+   const current=this.planPurchase(run,{now});
+   if(current.next||current.target&&C.canAutoPurchase(run,current.target)&&
+      C.purchaseDelay(g,run,current.target,null,true)<=120){
+    return{...plan,ready:false,reason:'先完成已确认的采购 · '+current.target.name};
+   }
+  }
+  return plan;
+ }
+ planEconomy(c=this.c,now=Date.now()){
+  const g=this.g;
+  if(!M.coordinated(g,c)||this.rebuyTargets.length||C.gate(g,c,this.env()))return null;
+  const run=M.execution(g,c),job=this.ascentJob(g);
+  return M.economyPlan(g,run,{purchase:run.purchase&&!job?this.planPurchase(run,{now}):null,
+   hist:this.hist,ledger:this.ledger,settling:!!job,
+   loan:job&&M.marketLoanPlan(g,run,job,this.clickSample.rate),consecutive:this.primaryStreak,lastWorked:this.economyWorked,
+   unavailable:id=>(this.economyRetry.get(id)||0)>now});
+ }
+ executeEconomy(g,now){
+  if(now<this.economyRetryAt||!this.syncSharedSettings()||this.spendingGate(g)||!M.coordinated(g,this.c))return;
+  for(const [id,until] of this.economyRetry)if(now>=until)this.economyRetry.delete(id);
+  const run=M.execution(g,this.c);
+  if(run.purchase&&run.purchaseMode==='plan'&&run.target.startsWith('u:')&&
+     g.UpgradesById?.[Number(run.target.slice(2))]?.bought){
+   this.set({purchaseMode:'efficient',target:''});
+   return;
+  }
+  let plan;
+  try{plan=this.planEconomy(run,now);}
+  catch(error){
+   this.economyRetryAt=now+5000;
+   this.writeFailure('预算规划暂缓 · '+error.message);
+   return;
+  }
+  const action=plan?.action;
+  if(!action){
+   if(plan?.goal)this.state(plan.goal.rule,plan.goal.waiting||'预留预算 · '+plan.goal.title);
+   return;
+  }
+  const config=action.rule==='research'?{...run,research:true}:run;
+  const before=this.actions;
+  this.attempt(action.rule,()=>this[action.rule](run,{...action,now}),config);
+  if(this.actions===before)this.economyRetry.set(action.id,now+5000);
+  else{
+   this.economyWorked[action.rule]=now;
+   this.primaryStreak=plan.primary?Math.min(3,this.primaryStreak+1):0;
+  }
+ }
+ confirmEconomic(g,action){
+  if(!action?.id)return true;
+  if(!this.syncSharedSettings()||this.spendingGate(g))return false;
+  const fresh=this.planEconomy(this.c,action.now)?.action;
+  if(fresh?.id===action.id&&fresh.cost<=action.cost)return true;
+  return this.state(action.rule,'预算或优先顺序已变化 · 重新规划');
+ }
  planPurchase(c=this.c,options={}){
   const run=M.execution(this.g,c),observed=this.clickSample.rate;
   return M.purchasePlan(this.g,observed>0?{...run,effectiveRate:observed}:run,
    {bridgedTarget:this.bridgedTarget,...options});
  }
- purchase(c=M.execution(this.g,this.c)){
+ purchase(c=M.execution(this.g,this.c),action){
   const g=this.g;
   if(g.buyMode===-1)return this.state('purchase','商店处于出售模式');
   if(this.rebuy.length)return this.restoreBuildings();
@@ -513,7 +599,7 @@ class Engine{
    this.set({purchaseMode:'efficient',target:''});
    return this.state('purchase','规划升级已完成，等待下一笔采购');
   }
-  const plan=this.planPurchase(c);
+  const plan=action?.payload||this.planPurchase(c);
   const item=plan.next;
   if(!item)return this.state('purchase',plan.reason||plan.detail);
   const building=item.id.startsWith('b:');
@@ -542,14 +628,14 @@ class Engine{
   this.log('收获 '+C.tileName(tile)+' '+tile.p.name+(locked&&tile.p.unlocked?' · 解锁新种子':''),1);
   return this.state('harvest','已收获 '+tile.p.name);
  }
- plant(c=this.c){
+ plant(c=this.c,action){
   const g=this.g,info=C.garden(g);
-  if(M.modes(g,c).garden)return this.breed(c,info);
+  if(M.modes(g,c).garden)return this.breed(c,info,action);
   const {tiles,keep,budget,reason}=C.plantingPlan(g,c,info);
   if(reason)return this.state('plant',reason);
   let used=0;
   const planted=[];
-  for(const tile of tiles){
+  for(const tile of action?.id?tiles.slice(0,1):tiles){
    const p=tile.plant,cost=info.m.getCost(p);
    if(!Number.isFinite(cost)||used+cost>budget||g.cookies-cost<keep||info.m.plot[tile.y][tile.x][0]!==0)continue;
    const before=g.cookies;
@@ -563,11 +649,12 @@ class Engine{
   if(planted.length)this.log('花园补种 '+planted.join('、')+' · 花费 '+C.fmt(used),planted.length);
   return this.state('plant',planted.length?'补种 '+planted.length+' 格':'等待空格、种子或种植预算');
  }
- breed(c,info){
+ breed(c,info,action){
   const g=this.g,plan=M.gardenPlan(g,c,info),tile=plan.tile;
   if(plan.kind==='soil'||plan.kind==='buy'){
    this.backup(plan.kind==='soil'?'更换花园土壤前':'购买花园奖励前');
    if(!this.managedExecution('garden',g))return this.state('plant','花园托管已暂停');
+   if(!this.confirmEconomic(g,action))return;
    const fresh=M.gardenPlan(g,M.execution(g,this.c));
    if(fresh.kind!==plan.kind||fresh.soil!==plan.soil||fresh.upgrade!==plan.upgrade){
     return this.state('plant',fresh.reason);
@@ -601,13 +688,16 @@ class Engine{
   this.state('harvest',plan.reason);
   return this.state('plant',plan.reason);
  }
- trade(c=this.c){
+ trade(c=this.c,action){
   const g=this.g;
   const job=this.ascentJob(g),loan=M.marketLoanPlan(g,c,job,this.clickSample.rate);
+  if(action?.payload?.kind==='development')return this.developMarket(g,action.payload.move,job,action);
   if(loan)return this.developMarket(g,loan,job);
-  const {data,orders,reason}=M.marketOrder(g,c,this.hist,this.ledger);
+  const scheduled=action?.payload?.kind==='order';
+  const {data,orders,reason}=scheduled?{data:{m:action.payload.market,overhead:1+.2*.95**action.payload.market.brokers,
+   goods:[action.payload.order.row]},orders:[action.payload.order]}:M.marketOrder(g,c,this.hist,this.ledger);
   const development=M.marketDevelopment(g,c);
-  if(development.kind&&!orders?.some(order=>order.side==='sell'))return this.developMarket(g,development);
+  if(!scheduled&&development.kind&&!orders?.some(order=>order.side==='sell'))return this.developMarket(g,development);
   if(!data)return this.state('trade',reason);
   for(const {q} of data.goods){
    const lot=this.ledger[q.id];
@@ -631,9 +721,10 @@ class Engine{
   }
   return this.state('trade',development.reason||reason||'等待游戏确认交易');
  }
- developMarket(g,plan,job){
+ developMarket(g,plan,job,action){
   this.backup('股市托管花费前',plan.kind!=='broker');
   if(!this.managedExecution('market',g))return this.state('trade','股市托管已暂停');
+  if(!this.confirmEconomic(g,action))return;
   const c=M.execution(g,this.c);
   const fresh=plan.kind==='loan'?M.marketLoanPlan(g,c,this.ascentJob(g),this.clickSample.rate):M.marketDevelopment(g,c);
   if(fresh?.kind!==plan.kind||fresh.m!==plan.m||fresh.id!==plan.id||fresh.quantity!==plan.quantity){
@@ -705,11 +796,12 @@ class Engine{
  managedExecution(id,g){
   return this.syncSharedSettings()&&!!M.modes(g,this.c)[id]&&!this.spendingGate(g);
  }
- research(c=this.c){
+ research(c=this.c,action){
   const g=this.g,plan=M.researchPlan(g,c);
   if(!plan.upgrade)return this.state('research',plan.reason);
   this.backup('研究采购前');
   if(!this.managedExecution('research',g))return this.state('research','研究托管已暂停');
+  if(!this.confirmEconomic(g,action))return;
   const fresh=M.researchPlan(g,M.execution(g,this.c));
   if(fresh.upgrade!==plan.upgrade)return this.state('research',fresh.reason);
   const upgrade=fresh.upgrade,pledges=C.num(g.pledges);
@@ -821,11 +913,12 @@ class Engine{
   if(found.length)this.log('龙掉落：'+found.map(name=>g.Upgrades[name]?.dname||name).join('、'),found.length);
   return this.state('pet','抚摸龙 · 每秒一次');
  }
- dragon(c=this.c){
+ dragon(c=this.c,action){
   const g=this.g,mode=M.modes(g,c).dragon;
   const plan=M.dragonPlan(g,c,mode);
   if(!plan.kind)return this.state('dragon',plan.reason);
   this.backup(plan.kind==='buy'?'购买龙升级前':'龙升级前');
+  if(!this.confirmEconomic(g,action))return;
   if(mode){
    if(!this.managedExecution('dragon',g))return this.state('dragon','龙托管已暂停');
    const run=M.execution(g,this.c),fresh=M.dragonPlan(g,run,M.modes(g,run).dragon);
@@ -862,12 +955,13 @@ class Engine{
   this.log('设置神灵 '+C.plain(god.name)+' · 剩余 '+m.swaps+' 次调换',1);
   return this.state('pantheon','已配置槽位 '+(slot+1));
  }
- aura(c=this.c){
+ aura(c=this.c,action){
   const g=this.g,managed=M.modes(g,c).dragon;
   if(managed&&c.aura0<0&&c.aura1<0){
    const plan=M.growthAura(g,c);
    if(!plan)return this.state('aura','保留现有光环或等待训练完成与牺牲预算');
    this.backup('龙托管配置光环前');
+   if(!this.confirmEconomic(g,action))return;
    if(!this.managedExecution('dragon',g)||M.modes(g,this.c).dragon!=='develop')return this.state('aura','光环托管已暂停');
    const fresh=M.growthAura(g,M.execution(g,this.c));
    if(fresh?.id!==plan.id||fresh.highest!==plan.highest)return this.state('aura','光环或牺牲条件已变化');
@@ -877,27 +971,45 @@ class Engine{
    this.log('龙托管 · 启用 '+(fresh.aura.dname||fresh.aura.name),1);
    return this.state('aura','已启用主光环');
   }
-  for(let slot=0;slot<2;slot++){const target=c['aura'+slot],current=slot?g.dragonAura2:g.dragonAura;if(target<0||target===current)continue;if(!g.dragonAuras?.[target]||g.dragonLevel<target+4||slot===1&&g.dragonLevel<g.dragonLevels.length-1)return this.state('aura','目标光环或第二槽位未解锁');if(target!==0&&target===(slot?g.dragonAura:g.dragonAura2))return this.state('aura','两个槽位不能配置同一光环');this.backup('光环切换前');const highest=[...g.ObjectsById].reverse().find(o=>o.amount>0);if(highest)highest.sacrifice(1);if(slot)g.dragonAura2=target;else g.dragonAura=target;g.recalculateGains=1;this.log('光环切换 '+(g.dragonAuras[target].dname||g.dragonAuras[target].name));return this.state('aura','已切换光环');}
+  for(let slot=0;slot<2;slot++){
+   const target=c['aura'+slot],current=slot?g.dragonAura2:g.dragonAura;
+   if(target<0||target===current)continue;
+   if(!g.dragonAuras?.[target]||g.dragonLevel<target+4||slot===1&&g.dragonLevel<g.dragonLevels.length-1){
+    return this.state('aura','目标光环或第二槽位未解锁');
+   }
+   if(target!==0&&target===(slot?g.dragonAura:g.dragonAura2))return this.state('aura','两个槽位不能配置同一光环');
+   this.backup('光环切换前');
+   if(!this.confirmEconomic(g,action))return;
+   const highest=[...g.ObjectsById].reverse().find(o=>o.amount>0);
+   if(highest)highest.sacrifice(1);
+   if(slot)g.dragonAura2=target;
+   else g.dragonAura=target;
+   g.recalculateGains=1;
+   this.log('光环切换 '+(g.dragonAuras[target].dname||g.dragonAuras[target].name),1);
+   return this.state('aura','已切换光环');
+  }
   return this.state('aura','光环方案已匹配');
  }
- season(c=this.c){
+ season(c=this.c,action){
   const g=this.g,key=c.seasonTarget;
-  if(M.modes(g,c).season)return this.collectSeason(c);
+  if(M.modes(g,c).season)return this.collectSeason(c,action);
   if(!key||g.season===key)return this.state('season',key?'已处于目标季节':'请选择目标季节');
   const season=g.seasons?.[key],upgrade=g.Upgrades?.[season?.trigger];
   if(!upgrade?.unlocked)return this.state('season','季节切换尚未解锁');
   if(g.cookies-upgrade.getPrice()<C.reserve(g,c))return this.state('season','切换成本超过预算');
   this.backup('季节切换前');
+  if(!this.confirmEconomic(g,action))return;
   upgrade.buy();
   if(g.season!==key)return this.state('season','等待游戏确认季节切换');
   this.log('切换季节 '+season.name,1);
   return this.state('season','已切换季节');
  }
- collectSeason(c){
+ collectSeason(c,action){
   const g=this.g,plan=M.seasonPlan(g,c);
   if(!plan.kind)return this.state('season',plan.reason);
   this.backup('季节托管花费前');
   if(!this.managedExecution('season',g))return this.state('season','季节托管已暂停');
+  if(!this.confirmEconomic(g,action))return;
   const fresh=M.seasonPlan(g,M.execution(g,this.c));
   if(fresh.kind!==plan.kind||fresh.upgrade!==plan.upgrade||fresh.next!==plan.next)return this.state('season',fresh.reason);
   if(plan.kind==='santa'){

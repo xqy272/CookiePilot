@@ -614,7 +614,7 @@ function rulesView(g,c){
   </div>`;
 }
 
-function nextJobs(g,c){
+function nextJobs(g,c,economy=engine.planEconomy(c)){
  if(automationGate(g,c))return[];
  const jobs=[];
  const add=(key,title,seconds,detail)=>{
@@ -623,6 +623,7 @@ function nextJobs(g,c){
  const managed=M.modes(g,c);
  const ascent=engine.ascentJob(g);
  const automatic=M.autoAscension(managed.ascension);
+ const coordinated=M.coordinated(g,c);
  if(ascent&&automatic&&(g.OnAscend||g.AscendTimer||g.ReincarnateTimer)){
   add('ascension','完成转生 · '+ascent.name,0,engine.states.ascension||'按顺序完成天堂升级与重开');
   return jobs;
@@ -638,7 +639,27 @@ function nextJobs(g,c){
   add('godzamok','回购建筑 · 余 '+engine.rebuy.length+' 项',0,engine.states.godzamok||'先恢复建筑库存');
   return jobs;
  }
- if(managed.garden){
+ if(coordinated&&ascent?.phase==='prepare'&&!ascent.combo){
+  const hold=ascent.gardenWait&&M.ascensionHarvestWait(g,c,Date.now(),ascent.gardenWait);
+  if(hold)return[{key:'ascension',title:hold.title,seconds:(hold.until-Date.now())/1000,detail:'成熟后收获 · 超时继续转生'}];
+  return jobs;
+ }
+ if(coordinated&&!ascent){
+  const turn=engine.planAscension(c);
+  if(turn.ready)return[{key:'ascension',title:'开始转生准备 · '+turn.name,seconds:0,detail:turn.reason}];
+ }
+ const decision=[];
+ if(economy?.action){
+  const action=economy.action;
+  decision.push({key:action.rule,title:action.title,seconds:0,
+   detail:action.detail||(action.cost?'下一项预算动作 · 花费 '+F(action.cost):'下一项预算动作')});
+ }
+ if(economy?.goal&&economy.goal.id!==economy.action?.id){
+  const {goal,held}=economy;
+  decision.push({key:goal.rule,title:'当前目标 · '+goal.title,seconds:goal.seconds,
+   detail:'已预留 '+F(held)+' / '+F(goal.cost)+' 饼干'});
+ }
+ if(managed.garden&&!coordinated){
   const plan=M.gardenPlan(g,c);
   if(plan.kind)add('plant',plan.reason,plan.seconds,'花园托管');
  }
@@ -647,7 +668,7 @@ function nextJobs(g,c){
   const tile=C.harvestTargets(g,c,info)[0];
   if(tile)add('harvest','收获 '+C.tileName(tile)+' 的'+tile.p.name,tile.mature?0:Math.max(info.next,tile.eta),'按花园生长速度估算');
  }
- if(c.plant&&!managed.garden){
+ if(c.plant&&!managed.garden&&!coordinated){
   const tile=C.plantingPlan(g,c).tiles[0];
   if(tile)add('plant','在 '+C.tileName(tile)+' 补种'+tile.plant.name,0,'预计花费 '+F(tile.cost)+' 饼干');
  }
@@ -672,36 +693,36 @@ function nextJobs(g,c){
    (plan.nextShortfall?'下一级还缺 '+lumpCount(plan.nextShortfall)+' · ':'消耗 '+lumpCount(plan.nextCost)+' · ')+
    '保留 '+lumpCount(plan.reserve)+' · 目标 '+plan.target+' 级');
  }
- if(c.purchase&&!engine.rebuy.length){
+ if(c.purchase&&!engine.rebuy.length&&!coordinated){
   const plan=engine.planPurchase(c);
   const item=plan.next||plan.target;
   if(item)add('purchase','买入 '+item.name,plan.seconds,plan.detail||(plan.bridge?'过渡购买可缩短目标等待时间':
    item.shortfall>0?'还差 '+F(item.shortfall)+' 饼干 · 按当前被动产速估算':'买后预计保留 '+F(item.keep)));
  }
- if(managed.market){
+ if(managed.market&&!coordinated){
   const orders=M.marketOrder(g,c,engine.hist,engine.ledger).orders||[];
   const order=orders.find(item=>item.side==='sell')||orders[0];
   const plan=M.marketLoanPlan(g,c,ascent,engine.clickSample.rate)||M.marketDevelopment(g,c);
   if(plan.kind==='loan'||plan.kind&&order?.side!=='sell')add('trade',plan.reason,0,'股市托管');
   else if(order)add('trade',(order.side==='sell'?'卖出 ':'买入 ')+order.row.q.name+' ×'+order.units,0,'股市托管');
  }
- if(managed.dragon){
+ if(managed.dragon&&!coordinated){
   const plan=M.dragonPlan(g,c,managed.dragon);
   if(plan.kind)add('dragon',plan.reason,0,'养龙托管');
  }
- if(managed.season){
+ if(managed.season&&!coordinated){
   const plan=M.seasonPlan(g,c);
   if(plan.kind)add('season',plan.reason,0,'季节托管 · 花费 '+F(plan.cost)+' 饼干');
  }
- if(managed.research){
+ if(managed.research&&!coordinated){
   const plan=M.researchPlan(g,c);
   add('research',plan.reason,plan.upgrade?0:plan.seconds,plan.upgrade?'研究托管 · 花费 '+F(plan.cost)+' 饼干':'研究倒计时');
  }
  if(automatic&&!ascent){
-  const plan=M.ascensionPlan(g,c);
+  const plan=engine.planAscension(c);
   if(plan.ready||plan.deficit>0)add('ascension','转生 · '+plan.name,plan.ready?0:plan.seconds,plan.reason);
  }
- return jobs.sort((a,b)=>a.seconds-b.seconds);
+ return [...decision,...jobs.sort((a,b)=>a.seconds-b.seconds)];
 }
 function protections(g,c){
  if(automationGate(g,c))return[];
@@ -946,12 +967,14 @@ function compactOverview(g,c){
 }
 function queuePage(g,c){
  const run=M.execution(g,c);
- const jobs=nextJobs(g,run),held=protections(g,run);
+ const economy=engine.planEconomy(run),jobs=nextJobs(g,run,economy),held=protections(g,run);
  const gate=automationGate(g,c);
  return `<div class="rule-heading"><h2>执行队列</h2>${btn('返回总览','navigate','overview','ghost')}</div>
   <section class="rule-card queue-card" aria-label="预计执行">
    <h3>预计执行</h3>${jobs.length?jobRows(jobs,false):note(esc(gate||'等待自然事件或规则条件。'))}
   </section>
+  ${economy?.alternatives.length?`<section class="rule-card queue-card" aria-label="可用候选"><h3>可用候选</h3>
+   ${economy.alternatives.map(item=>row('clock',esc(item.title),esc(item.waiting+(item.cost?' · 花费 '+F(item.cost):'')))).join('')}</section>`:''}
   ${held.length?`<section class="rule-card queue-card" aria-label="执行保护"><h3>执行保护</h3>
    ${held.map(item=>row('shield',esc(item.title),esc(item.text),btn('打开规则','open-rule',item.key,'ghost'))).join('')}</section>`:''}`;
 }
@@ -1007,7 +1030,10 @@ function purchasePlanning(g,c){
    ${note(esc(selected.object.name==='Heavenly chip secret'&&M.keepingDropBonus(g,run)?
     '暂缓购买以保留掉落加成。收齐当前季节掉落或开局满 5 分钟后恢复。':selected.quality||'此项涉及特殊效果，由玩家决定。'))}`;
  }
- const next=run.purchase?note(esc((item?'采购下一步 · '+item.name+'。':'')+(plan.detail||plan.reason||''))):'';
+ const economy=engine.planEconomy(run);
+ const reason=economy?.goal&&economy.goal.rule!=='purchase'?'当前目标 · '+economy.goal.title+'。采购候选需使用剩余预算。':
+  (item?'采购下一步 · '+item.name+'。':'')+(plan.detail||plan.reason||'');
+ const next=run.purchase?note(esc(reason)):'';
  return next+`<div class="rule-layout plan-layout">
   <section class="rule-card" aria-label="建筑与升级"><h3>建筑与升级</h3>
    <label class="field"><span>筛选候选</span><input id="purchase-search" aria-label="筛选候选" type="text" value="${esc(search)}"></label>
@@ -1171,14 +1197,15 @@ function prestigePlanning(g,c){
  const chosen=upgrades.find(u=>String(u.id)===c.heavenlyTarget);
  const price=chosen?C.num(chosen.getPrice?.(),C.num(chosen.basePrice)):0;
  const missing=Object.values(g.AchievementsById||{}).filter(a=>a&&!a.won&&a.pool!=='shadow').slice(0,35);
- const job=engine.ascentJob(g),plan=M.ascensionPlan(g,c),mode=M.modes(g,c).ascension;
+ const job=engine.ascentJob(g),plan=engine.planAscension(c),mode=M.modes(g,c).ascension;
  const prep=!job&&g.buyMode!==-1?M.ascensionPrep(g,c):null;
  const route=job?facts([['正在执行',job.name],['当前阶段',({prepare:'转生前准备',ascending:'进入天堂',buying:'购买天堂升级',restarting:'开始下一轮'})[job.phase]],
   ...(engine.states.ascension?[['状态',engine.states.ascension]]:[]),
   ...(job.prep.length?[['待补齐',job.prep.map(item=>item.achievement||g.ObjectsById?.[item.id]?.dname).filter(Boolean).join('、')]]:[]),
-  ...(job.combo?[['爆发等待上限',T(Math.max(0,(job.combo.until-Date.now())/1000))]]:[])]):
+  ...(job.combo?[['爆发等待上限',T(Math.max(0,(job.combo.until-Date.now())/1000))]]:[]),
+  ...(job.gardenWait&&job.gardenWait.until>Date.now()?[['作物等待上限',T((job.gardenWait.until-Date.now())/1000)]]:[])]):
   facts([['下一套目标',plan.name||'等待规划'],['状态',plan.reason],
-   ...(plan.cost!=null?[['整套成本',F(plan.cost,0)+' 筹码'],['本轮应增加',F(plan.target,0)+' 声望']]:[]),
+   ...(plan.target!=null?[['整套成本',F(plan.cost,0)+' 筹码'],['本轮应增加',F(plan.target,0)+' 声望']]:[]),
    ...(plan.deficit>0&&Number.isFinite(plan.seconds)?[['按无增益产量估算',T(plan.seconds)]]:[]),
    ...(plan.rows?.length?[['采购顺序',plan.rows.map(({upgrade})=>upgrade.dname||upgrade.name).join('、')]]:[]),
    ...(prep?.rows.length?[['预计转生前成就',prep.rows.map(({achievement})=>achievement.dname||achievement.name).join('、')],
