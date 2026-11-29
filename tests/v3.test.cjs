@@ -54,6 +54,114 @@ test('managed purchase starts a new round without waiting for a distant minigame
  assert.equal(g.Objects.Cursor.amount,1);
 });
 
+test('full management buys a profitable interim upgrade once without abandoning an imminent savings target',()=>{
+ const {g,engine}=setup({purchase:'efficient',ascension:'settle'});
+ g.cookies=1000;
+ g.cookiesPs=100;
+ const target={id:'b:0',price:3000,delta:500,gain:500,eta:20,auto:true,affordable:false};
+ const upgrade={id:'u:1',price:500,delta:50,gain:50,eta:0,auto:true,affordable:true};
+ const run=M.execution(g,engine.c);
+ assert.equal(C.purchasePlan(g,run,{rows:[target,upgrade]}).next,undefined);
+ const plan=M.purchasePlan(g,run,{rows:[target,upgrade]});
+ assert.equal(plan.next,upgrade);
+ assert.equal(plan.target,target);
+ assert(plan.targetSeconds<target.eta);
+ assert.equal(M.purchasePlan(g,run,{rows:[target,upgrade],bridgedTarget:target.id}).next,undefined);
+ assert.equal(M.purchasePlan(g,run,{rows:[target,{...upgrade,delta:1}]}).next,undefined);
+ assert.equal(M.purchasePlan(g,run,{rows:[target,{...upgrade,blocked:true}]}).next,undefined);
+});
+
+test('full management settles known stocks, mature crops and paid wrinklers before the egg, then restarts after a reload',()=>{
+ const {g,engine,create,tick}=setup({ascension:'settle',garden:'cycle',market:'development'},
+  {protectedTiles:['3,2'],ascendCombo:false},'ascension');
+ const bank=g.Objects.Bank.minigame,field=g.Objects.Farm.minigame,crop=field.plants.bakeberry;
+ const [known,unknown,foreign]=bank.goodsById;
+ known.stock=5;
+ known.last=1;
+ unknown.stock=2;
+ foreign.stock=4;
+ const round=[g.fullDate,g.startDate,g.seed].join(':');
+ engine.ledger[known.id]={stock:5,cost:9999,round};
+ engine.ledger[foreign.id]={stock:4,cost:9999,round:'a different round'};
+ engine.historyContext=String(g.startDate)+':0:0:0';
+ engine.persistMarket();
+ field.plot[2][2]=[crop.id+1,100-1];
+ field.plot[2][3]=[crop.id+1,100-1];
+ const harvest=field.harvest.bind(field);
+ field.harvest=(x,y)=>{harvest(x,y);g.Earn(2e18);};
+ const worm={phase:2,type:0,sucked:3e18,hp:3};
+ g.wrinklers=[worm];
+ let purchases=0,payoutBank;
+ const egg=g.Upgrades['Chocolate egg']={id:9999,name:'Chocolate egg',unlocked:1,bought:0,
+  getPrice:()=>100,canBuy:()=>true,buy(){
+   purchases++;
+   g.Spend(this.getPrice());
+   payoutBank=g.cookies;
+   g.Earn(g.cookies*.05);
+   this.bought=1;
+   g.owned.add(this.name);
+  }};
+ for(let n=0;n<6&&worm.hp>0;n++)tick(engine);
+ assert.equal(worm.hp,0);
+ assert.equal(known.stock,5);
+ assert.equal(field.plot[2][2][0],0);
+ assert.equal(field.plot[2][3][0],crop.id+1);
+ assert.equal(purchases,0);
+ const resumed=create();
+ resumed.setPaused(true);
+ tick(resumed);
+ assert.equal(purchases,0);
+ resumed.setPaused(false);
+ tick(resumed);
+ assert.equal(purchases,0);
+ worm.phase=0;
+ g.Earn(worm.sucked);
+ bank.goodsById[known.id].last=0;
+ const beforeStock=g.cookies;
+ tick(resumed);
+ assert(g.cookies>beforeStock);
+ assert.equal(known.stock,0);
+ assert.equal(unknown.stock,2);
+ assert.equal(foreign.stock,4);
+ const beforeEgg=g.cookies;
+ tick(resumed);
+ assert(egg.bought);
+ assert.equal(payoutBank,beforeEgg);
+ assert.equal(g.OnAscend,0);
+ const finalEngine=create();
+ for(let i=0;i<20&&g.resets===0;i++)tick(finalEngine);
+ assert.equal(g.resets,1);
+ assert.equal(purchases,1);
+});
+
+test('round settlement respects blocked eggs, reserve, frozen crops and bounded waits for market ticks',()=>{
+ const {g,engine,tick}=setup({ascension:'settle',garden:'cycle',market:'development'},
+  {ascendCombo:false,blocked:['u:9999']},'ascension');
+ const bank=g.Objects.Bank.minigame,good=bank.goodsById[0];
+ const field=g.Objects.Farm.minigame,crop=field.plants.bakeberry;
+ field.freeze=true;
+ field.plot[2][2]=[crop.id+1,99];
+ good.stock=1;
+ good.last=1;
+ bank.secondsPerTick=1;
+ engine.historyContext=String(g.startDate)+':0:0:0';
+ engine.ledger[good.id]={stock:1,cost:30,round:[g.fullDate,g.startDate,g.seed].join(':')};
+ const egg=g.Upgrades['Chocolate egg']={id:9999,name:'Chocolate egg',unlocked:1,bought:0,
+  getPrice:()=>g.cookies*.07,canBuy:()=>true,buy(){throw Error('egg must not be purchased');}};
+ const run=M.execution(g,engine.c);
+ assert.equal(M.chocolateEggPlan(g,run),null);
+ assert.equal(M.chocolateEggPlan(g,{...run,blocked:[]}),null);
+ egg.getPrice=()=>100;
+ assert.equal(M.chocolateEggPlan(g,{...run,blocked:[],reserveMode:'custom',reserve:g.cookies}),null);
+ for(let i=0;i<4&&!engine.ascentJob()?.marketUntil;i++)tick(engine);
+ assert.match(engine.states.ascension,/等待下一次股市报价/);
+ for(let i=0;i<9&&g.OnAscend===0;i++)tick(engine);
+ assert.equal(g.OnAscend,1);
+ assert.equal(good.stock,1);
+ assert.equal(field.plot[2][2][0],crop.id+1);
+ assert(engine.logs.some(entry=>entry.text.includes('等待期间无法成交')));
+});
+
 test('combo mode holds a predicted click buff, stacks it under Frenzy, and has a bounded wait',()=>{
  const {g,engine}=setup({magic:'combo'},{comboWait:30});
  const grimoire=g.Objects['Wizard tower'].minigame;

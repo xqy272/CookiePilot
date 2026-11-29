@@ -281,7 +281,7 @@ button.onclick=async()=>{button.disabled=true;out.textContent='正在运行独�
   const run=window.Game=makePilotFixture('ascension');
   e.setPaused(true);
   try{
-   e.set({managed:{saveId:run.fullDate,modes:{ascension:'notice',research:'safe',garden:'seeds',
+   e.set({managed:{saveId:run.fullDate,modes:{ascension:'cycle',research:'safe',garden:'seeds',
     market:'portfolio',dragon:'hatch'}},lumpManaged:true,lumpManagedSave:run.fullDate,lumpManagedMode:'unlocks',
     lumpLevel:false,ascendCombo:true});
    click('[data-page="planning"]');
@@ -295,9 +295,10 @@ button.onclick=async()=>{button.disabled=true;out.textContent='正在运行独�
    click('[data-action="navigate"][data-arg="management"]');
    click('[data-action="management-growth"]');
    assert(root().getElementById('confirm').open,'未显示自动操作范围');
-   assert(e.c.managed.modes.ascension==='notice'&&e.c.managed.modes.research==='safe','确认前改动了既有托管范围');
+   assert(root().getElementById('confirm').textContent.includes('巧克力蛋'),'未说明转生收尾范围');
+   assert(e.c.managed.modes.ascension==='cycle'&&e.c.managed.modes.research==='safe','确认前改动了既有托管范围');
    click('#confirm-ok');
-   assert(e.c.managed.modes.ascension==='cycle'&&e.c.remember&&e.c.background,'托管、刷新恢复或后台运行未启用');
+   assert(e.c.managed.modes.ascension==='settle'&&e.c.remember&&e.c.background,'托管、刷新恢复或后台运行未启用');
    assert(e.c.managed.modes.research==='seasonal'&&e.c.lumpManagedMode==='growth','未应用研究和糖块路线');
    assert(e.c.managed.modes.dragon==='collect'&&e.c.managed.modes.garden==='cycle'&&
     e.c.managed.modes.market==='development'&&e.c.marketLoan===0,'未应用成长路线或错误启用贷款');

@@ -67,6 +67,8 @@ test('the Halloween research profile starts One mind only with a route to Hallow
  assert.match(M.researchPlan(g,run()).reason,/等待万圣节/);
  g.seasonUses=0;
  const oneMind=g.Upgrades['One mind'],buy=oneMind.buy;
+ const nuts=reward(g,'Exotic nuts',901,100);
+ nuts.pool='tech';
  oneMind.buy=confirm=>{assert.equal(confirm,1);g.elderWrath=1;return buy.call(oneMind);};
  engine.research(run());
  assert(C.has(g,'One mind'));
@@ -77,6 +79,11 @@ test('the Halloween research profile starts One mind only with a route to Hallow
  assert.equal(M.wrinklerMode(g,run()),'yield');
  engine.season(run());
  assert(drop.bought);
+ g.season='easter';
+ engine.research(run());
+ assert(nuts.bought);
+ assert.equal(g.elderWrath,1);
+ assert.match(M.researchPlan(g,run()).reason,/保留当前末日阶段/);
  assert(!C.has(g,'Elder Pact'));
 });
 
@@ -195,6 +202,15 @@ test('the loan requires a confirmed save and profitable pre-ascension burst and 
  engine.set({ascendTarget:2});
  assert.equal(M.marketLoanPlan(g,run(),triggered,20),null);
  engine.set({ascendTarget:1});
+ m.officeLevel=4;
+ m.goodsById[0].stock=1;
+ m.goodsById[0].last=1;
+ m.loanTypes[1]=['Short loan',2,.9,.1,40,.4];
+ engine.set({marketLoan:2});
+ assert.equal(M.marketLoanPlan(g,run(),triggered,20)?.kind,'loan');
+ engine.set({managed:{...engine.c.managed,modes:{...engine.c.managed.modes,ascension:'settle'}}});
+ assert.equal(M.marketLoanPlan(g,run(),triggered,20),null);
+ engine.set({marketLoan:1});
  assert.equal(M.marketLoanPlan(g,run(),triggered,20).kind,'loan');
  engine.trade(run());
  engine.trade(run());

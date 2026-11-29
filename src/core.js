@@ -1,12 +1,12 @@
 /* Cookie Pilot 2 · MIT · pure analysis, never mutates the game. */
 (function(root,factory){const api=factory();if(typeof module==='object'&&module.exports)module.exports=api;else root.CookiePilotCore2=api;})(globalThis,function(){
 'use strict';
-const VERSION='3.1.0', SUPPORTED='2.058';
+const VERSION='3.2.0', SUPPORTED='2.058';
 const AUTO=['click','golden','wrath','deer','fortune','purchase','harvest','plant','trade','cast','lump','lumpLevel','lumpManaged','wrinkler','pet','dragon','season','pantheon','aura','godzamok'];
 const MANAGED_MODES={
  events:['idle','burst'],purchase:['efficient'],garden:['seeds','cycle'],magic:['yield','combo'],pantheon:['lineup'],
  market:['portfolio','development'],dragon:['hatch','collect','develop'],season:['collection'],wrinklers:['yield','drops'],
- research:['safe','seasonal','one-mind','full','pledge'],ascension:['notice','cycle']
+ research:['safe','seasonal','one-mind','full','pledge'],ascension:['notice','cycle','settle']
 };
 const LUMP_BAKING_CAP=100;
 const LUMP_UNLOCKS=[
@@ -204,7 +204,7 @@ function purchases(g,c){
 }
 const passiveIncome=g=>Math.max(0,num(g.cookiesPs)*(1-num(g.cpsSucked)));
 const waitTime=(shortfall,income)=>shortfall<=0?0:income>0?shortfall/income:Infinity;
-function purchasePlan(g,c,{rows=purchases(g,c),bridgedTarget=''}={}){
+function purchasePlan(g,c,{rows=purchases(g,c),bridgedTarget='',managedBridge=false}={}){
  const noUpgrades=['noUpgrade','both'].includes(c.challenge);
  const eligible=row=>row.auto&&!row.blocked&&(!noUpgrades||row.id.startsWith('b:'));
  const target=c.purchaseMode==='efficient'
@@ -217,10 +217,11 @@ function purchasePlan(g,c,{rows=purchases(g,c),bridgedTarget=''}={}){
  if(c.holdCombo&&clickBuff(g))return{target,reason:'爆发期间保留资源'};
  if(target.affordable)return{target,next:target,seconds:0};
  const income=passiveIncome(g);
- if(c.bridgePurchase&&bridgedTarget!==target.id&&income>0){
+ if((c.bridgePurchase||managedBridge)&&bridgedTarget!==target.id&&income>0){
   let best,seconds=target.eta;
   for(const candidate of rows){
-   if(!candidate.id.startsWith('b:')||candidate.id===target.id||!eligible(candidate)||!candidate.affordable||!(candidate.delta>0))continue;
+   if((!managedBridge&&!candidate.id.startsWith('b:'))||candidate.id===target.id||
+      !eligible(candidate)||!candidate.affordable||!(candidate.delta>0))continue;
    const held=reserve(g,c,num(target.delta)+candidate.delta);
    const missing=target.price+held-(g.cookies-candidate.price);
    const after=income+candidate.delta*Math.max(0,1-num(g.cpsSucked));

@@ -9,6 +9,7 @@ const SETTINGS='cookie-pilot:settings:v2',BACKUPS='cookie-pilot:backups:v2',HIST
 const ASCENT='cookie-pilot:ascent:v3',REBUY='cookie-pilot:rebuy:v3',DIAGNOSTICS='cookie-pilot:activity:v3';
 const sharedKeys=['lump','lumpGoal','lumpReserveMode','lumpReserve','lumpLevel','lumpManaged','lumpManagedSave','lumpManagedMode',
  'managed','ascendTarget','ascendCombo','comboWait','challenge','protectShiny','background','remember',
+ 'blocked','protectedTiles','reserveMode','reserve','maxBuilding',
  'marketOfficeCap','marketCursorKeep','marketBrokerCap','marketLoan','marketLoanSave','marketBudget',
  'gardenAutoSoil','gardenCrop','gardenSpend','harvestBuff'];
 const roundKey=g=>g?.fullDate&&g?.startDate?[g.fullDate,g.startDate,g.seed].join(':'):'';
@@ -50,7 +51,7 @@ class Engine{
  hasWork(g=this.g){return M.active(g,this.c)||this.rebuyTargets.length>0;}
  leaseGate(){
   const g=this.g;
-  const throughAscension=M.modes(g,this.c).ascension==='cycle'&&!!this.ascentJob(g);
+  const throughAscension=M.autoAscension(M.modes(g,this.c).ascension)&&!!this.ascentJob(g);
   return C.gate(g,this.c,{paused:this.paused,hidden:this.hooks.hidden?.(),throughAscension});
  }
  set(update){this.c=C.config({...this.c,...update});this.persist(update);this.hooks.change?.();}
@@ -271,7 +272,7 @@ class Engine{
   this.rebuyRound='';
  }
  considerAscension(g,now=Date.now()){
-  if(M.modes(g,this.c).ascension!=='cycle'||this.ascentJob(g)||C.gate(g,this.c,this.env())||this.readRecord(PAUSE)===true)return false;
+  if(!M.autoAscension(M.modes(g,this.c).ascension)||this.ascentJob(g)||C.gate(g,this.c,this.env())||this.readRecord(PAUSE)===true)return false;
   if(this.c.challenge!=='none')return this.state('ascension','挑战保护：暂停自动转生');
   if(this.hooks.exclusive?.()===false)return this.state('ascension','自动转生需要浏览器独占锁');
   const plan=M.ascensionPlan(g,this.c);
@@ -301,7 +302,7 @@ class Engine{
    return true;
   }
   const job=this.ascentJob(g);
-  if(!job||!this.syncSharedSettings()||M.modes(g,this.c).ascension!=='cycle')return false;
+  if(!job||!this.syncSharedSettings()||!M.autoAscension(M.modes(g,this.c).ascension))return false;
   if(C.gate(g,this.c,{...this.env(),throughAscension:true}))return !!(g.OnAscend||g.AscendTimer||g.ReincarnateTimer);
   if(this.hooks.exclusive?.()===false)return this.state('ascension','自动转生需要浏览器独占锁');
   try{return this.advanceAscent(g,job,now);}
@@ -327,7 +328,7 @@ class Engine{
    return false;
   }
   if(g.OnAscend)return this.finishAscension(g,job);
-  if(g.ascensionMode===1||this.c.challenge!=='none')return this.state('ascension','挑战保护：暂停自动转生');
+  if(g.ascensionMode===1||g.nextAscensionMode||this.c.challenge!=='none')return this.state('ascension','挑战保护：暂停自动转生');
   if(C.clickBuff(g))return this.state('ascension','等待本次点击爆发结束');
   if(this.c.protectShiny&&g.wrinklers?.some(w=>w.type===1&&w.phase>0))return this.state('ascension','检测到闪光皱纹虫，等待玩家处理');
   const budget=M.heavenlyBudget(g,job.names);
@@ -368,7 +369,9 @@ class Engine{
    this.saveAscent(g,{...job,prep:rest});
    return true;
   }
-  if(!job.collected){
+  if(M.modes(g,this.c).ascension==='settle'){
+   if(this.settleRound(g,job,now))return true;
+  }else if(!job.collected){
    const worms=(g.wrinklers||[]).filter(w=>w.type!==1&&w.phase===2&&w.sucked>0&&w.hp>0);
    if(worms.length){
     this.saveAscent(g,{...job,collected:true});
@@ -385,6 +388,82 @@ class Engine{
   if(!g.OnAscend&&!g.AscendTimer)throw Error('游戏未确认进入转生');
   this.log('自动转生 · '+job.name+' · 新增声望 '+C.fmt(gained,0),1);
   this.state('ascension','正在进入天堂');
+  return true;
+ }
+ settleRound(g,job,now){
+  const c=M.execution(g,this.c);
+  const market=M.finishMarket(g,c,this.ledger,String(this.historyContext).split(':')[0],job.stockSkipped);
+  if(market?.good){
+   const {m,good}=market,units=good.stock,before=g.cookies;
+   if(m.sellGood(good.id,units)&&good.stock<units){
+    g.WriteSave();
+    delete this.ledger[good.id];
+    this.persistMarket();
+    this.log('转生前结算股市 · '+good.name+' ×'+(units-good.stock)+' · 收回 '+C.fmt(g.cookies-before),1);
+   }else{
+    job.stockSkipped=[...(job.stockSkipped||[]),good.id];
+    this.saveAscent(g,job);
+    this.log('转生前 · 跳过原版未确认卖出的 '+good.name);
+   }
+   this.state('ascension','结算本轮股市仓位');
+   return true;
+  }
+  if(market?.waiting&&!job.marketUntil){
+   job.marketUntil=now+Math.min(65000,(market.m.secondsPerTick+2)*1000);
+   this.saveAscent(g,job);
+  }
+  const garden=!job.gardenDone&&M.finishGarden(g,c);
+  if(garden){
+   const {tile,m}=garden;
+   m.harvest(tile.x,tile.y);
+   if(m.plot[tile.y][tile.x][0]===0){
+    g.WriteSave();
+    this.log('转生前收获 · '+C.tileName(tile)+' '+tile.p.name,1);
+   }else{
+    job.gardenDone=true;
+    this.saveAscent(g,job);
+    this.log('转生前 · 已结束原版未确认的花园收获');
+   }
+   this.state('ascension','收获本轮成熟作物');
+   return true;
+  }
+  if(!job.collected){
+   const worms=(g.wrinklers||[]).filter(worm=>worm.type!==1&&worm.phase>0&&worm.sucked>0);
+   if(worms.length&&(!job.wrinklerUntil||now<job.wrinklerUntil)){
+    if(!job.wrinklerUntil){
+     job.wrinklerUntil=now+5000;
+     this.saveAscent(g,job);
+     this.log('转生前结算普通皱纹虫 ×'+worms.length,1);
+    }
+    for(const worm of worms)worm.hp=0;
+    this.state('ascension','等待原版发放皱纹虫收益');
+    return true;
+   }
+   if(job.wrinklerUntil){
+    if(worms.length)this.log('转生前 · 等待皱纹虫结算超时');
+    g.WriteSave();
+   }
+   job.collected=true;
+   this.saveAscent(g,job);
+  }
+  if(market?.waiting&&now<job.marketUntil){
+   this.state('ascension','等待下一次股市报价后结算持仓');
+   return true;
+  }
+  if(market?.waiting)this.log('转生前 · 部分股市仓位在等待期间无法成交');
+  const egg=!job.eggSkipped&&M.chocolateEggPlan(g,c);
+  if(!egg)return false;
+  const before=g.cookies,baked=g.cookiesEarned;
+  egg.upgrade.buy();
+  if(C.has(g,egg.upgrade.name)){
+   g.WriteSave();
+   this.log('转生前结算巧克力蛋 · 获得 '+C.fmt(g.cookiesEarned-baked)+' 饼干 · 库存净增 '+C.fmt(g.cookies-before),1);
+  }else{
+   job.eggSkipped=true;
+   this.saveAscent(g,job);
+   this.log('转生前 · 跳过原版未确认结算的巧克力蛋');
+  }
+  this.state('ascension','完成转生前巧克力蛋结算');
   return true;
  }
  finishAscension(g,job){
@@ -540,7 +619,7 @@ class Engine{
    }
    const before=g.cookies;
    if(side==='buy'&&data.m.buyGood(q.id,units)){
-    this.ledger[q.id]={stock:q.stock,cost:row.price*data.overhead,cookies:Math.max(0,before-g.cookies)};
+    this.ledger[q.id]={stock:q.stock,cost:row.price*data.overhead,cookies:Math.max(0,before-g.cookies),round:roundKey(g)};
     this.persistMarket();
     this.log('股市买入 '+q.name+' ×'+q.stock+' · 含费单价 $'+C.fmt(row.price*data.overhead),1);
     return this.state('trade','已买入 '+q.name);
@@ -575,7 +654,7 @@ class Engine{
  }
  spellPlan(g,c,now=Date.now(),track=false){
   const book=C.mini(g,'Wizard tower');
-  const job=M.modes(g,c).ascension==='cycle'?this.ascentJob(g):null;
+  const job=M.autoAscension(M.modes(g,c).ascension)?this.ascentJob(g):null;
   if(job?.phase==='prepare'&&job.round===roundKey(g)&&job.combo){
    const seconds=Math.max(0,(job.combo.until-now)/1000);
    const combo=M.ascensionCombo(g,c,this.lastCast,now);

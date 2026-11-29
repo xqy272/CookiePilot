@@ -49,13 +49,13 @@ const managementModules={
  lumps:{title:'糖块',link:'lumpManaged',scope:'成熟收取，按授权路线解锁小游戏和提升建筑等级。'},
  research:{title:'研究与老太婆末日',modes:[['safe','研究到冥界烤箱'],['seasonal','万圣节需要时推进到一心'],['one-mind','推进到一心'],['full','推进到长者契约'],['pledge','长者契约后自动安抚']],
   scope:'依次购买已解锁的研究升级，遵守饼干保留线、黑名单和保险库。开启老太婆末日会改变自然金饼干和皱纹虫。'},
- ascension:{title:'转生',modes:[['notice','声望达标提醒'],['cycle','自动转生与重开']],
+ ascension:{title:'转生',modes:[['notice','声望达标提醒'],['cycle','自动转生与重开'],['settle','自动收尾、转生与重开']],
   scope:'监测新增声望，达到目标后提醒。'}
 };
 const defaultManagement={events:'idle',purchase:'efficient',garden:'seeds',magic:'combo',pantheon:'lineup',market:'portfolio',dragon:'hatch',wrinklers:'yield'};
 const growthManagement={...defaultManagement,garden:'cycle',market:'development',dragon:'collect',season:'collection',
- research:'seasonal',ascension:'cycle'};
-const basicGrowthModes={garden:'seeds',market:'portfolio',dragon:'hatch',research:'safe',ascension:'notice'};
+ research:'seasonal',ascension:'settle'};
+const basicGrowthModes={garden:['seeds'],market:['portfolio'],dragon:['hatch'],research:['safe'],ascension:['notice','cycle']};
 const managementDraft=new Map();
 let managementTab='garden';
 const viewStates=new Map();
@@ -622,13 +622,17 @@ function nextJobs(g,c){
  };
  const managed=M.modes(g,c);
  const ascent=engine.ascentJob(g);
- if(ascent&&managed.ascension==='cycle'&&(g.OnAscend||g.AscendTimer||g.ReincarnateTimer)){
+ const automatic=M.autoAscension(managed.ascension);
+ if(ascent&&automatic&&(g.OnAscend||g.AscendTimer||g.ReincarnateTimer)){
   add('ascension','完成转生 · '+ascent.name,0,engine.states.ascension||'按顺序完成天堂升级与重开');
   return jobs;
  }
- if(ascent?.combo&&managed.ascension==='cycle'){
+ if(ascent?.combo&&automatic){
   add('ascension','转生前等待一次爆发',Math.max(0,(ascent.combo.until-Date.now())/1000),
    '生产狂热与点击狂热叠加，超时后继续转生');
+ }
+ if(ascent?.phase==='prepare'&&managed.ascension==='settle'&&!ascent.combo&&!ascent.prep.length){
+  add('ascension','结算本轮 · '+ascent.name,0,engine.states.ascension||'按顺序收尾，随后转生');
  }
  if(engine.rebuy.length){
   add('godzamok','回购建筑 · 余 '+engine.rebuy.length+' 项',0,engine.states.godzamok||'先恢复建筑库存');
@@ -693,7 +697,7 @@ function nextJobs(g,c){
   const plan=M.researchPlan(g,c);
   add('research',plan.reason,plan.upgrade?0:plan.seconds,plan.upgrade?'研究托管 · 花费 '+F(plan.cost)+' 饼干':'研究倒计时');
  }
- if(managed.ascension==='cycle'&&!ascent){
+ if(automatic&&!ascent){
   const plan=M.ascensionPlan(g,c);
   if(plan.ready||plan.deficit>0)add('ascension','转生 · '+plan.name,plan.ready?0:plan.seconds,plan.reason);
  }
@@ -815,7 +819,7 @@ function managementNext(g,c,id,choice){
   }
   case 'ascension':{
    const job=engine.ascentJob(g);
-   if(choice==='cycle')return job?'正在执行 '+job.name+' · '+(engine.states.ascension||'按游戏实际进度接续'):M.ascensionPlan(g,c).reason;
+   if(M.autoAscension(choice))return job?'正在执行 '+job.name+' · '+(engine.states.ascension||'按游戏实际进度接续'):M.ascensionPlan(g,c).reason;
    return c.ascendTarget>0?'预计新增 '+F(C.prestige(g),0)+' / '+F(c.ascendTarget,0)+' 声望':'先在转生规划中设定声望目标';
   }
   default:return C.lumpRoutePlan(g,run).reason;
@@ -834,8 +838,10 @@ function managedScope(id,choice,c){
  if(id==='magic')return module.scope+(choice==='combo'?'预测到点击狂热时等待生产狂热，超时后恢复日常施法。Haggler’s Charm 可推进序列，反噬时升级价格暂涨 2%。':
   '平时召唤饼干。不合适的序列可用 Haggler’s Charm 推进，反噬时升级价格暂涨 2%。');
  if(id==='research'&&choice==='pledge')return module.scope+' 长者契约后持续安抚。闪光皱纹虫或万圣节待收集时延后。';
- if(id==='research'&&choice==='seasonal')return module.scope+' 万圣节需要掉落时，推进到「一心」，暂时轮换普通皱纹虫，收齐后恢复原方案。';
- if(id==='ascension'&&choice==='cycle')return '筹码达标后，按总预算补齐临近成就并结算普通皱纹虫。若预测可叠加点击狂热，会按设定最多等一次。之后购买天堂升级、设置永久栏并重开。';
+ if(id==='research'&&choice==='seasonal')return module.scope+' 万圣节需要时开启「一心」并轮换普通皱纹虫。已有「一心」时会买入只增加产量的「奇异坚果」，停在下一阶段之前。';
+ if(id==='ascension'&&M.autoAscension(choice))return '筹码达标后，按总预算补齐临近成就，最多等一次爆发。'+
+  (choice==='settle'?'收获成熟作物，按当前报价回收 Pilot 记录的持仓，结算普通皱纹虫，最后兑现有净收益的巧克力蛋。':'结算普通皱纹虫。')+
+  '进入天堂后购买升级、设置永久栏并重开。';
  return module.scope;
 }
 function managementFields(id,c,choice){
@@ -879,7 +885,7 @@ function managementPage(g,c){
  const preview=choice?{...c,managed:{...c.managed,saveId:g.fullDate,modes:{...active,[managementTab]:choice}}}:c;
  const actions=managementTab==='lumps'?btn('打开糖块托管','sugar-plan','managed','primary'):
   btn(mode&&mode!==choice?'应用新方案':mode?'已开启托管':'开启托管','start-management',managementTab,'primary',
-   !C.compatible(g)||!g.fullDate||mode===choice||managementTab==='ascension'&&choice==='cycle'&&!navigator.locks?.request)+
+   !C.compatible(g)||!g.fullDate||mode===choice||managementTab==='ascension'&&M.autoAscension(choice)&&!navigator.locks?.request)+
   (mode?btn('停止托管','stop-management',managementTab,'ghost'):'');
  const summary=managementNext(g,preview,managementTab,choice);
  return `<div class="rule-heading">
@@ -1173,7 +1179,7 @@ function prestigePlanning(g,c){
    ...(plan.rows?.length?[['采购顺序',plan.rows.map(({upgrade})=>upgrade.dname||upgrade.name).join('、')]]:[]),
    ...(prep?.rows.length?[['预计转生前成就',prep.rows.map(({achievement})=>achievement.dname||achievement.name).join('、')],
     ['成就准备费用上限',F(prep.total)+' / '+F(prep.budget)+' 饼干']]:[])]);
- return block('自动转生路线',route+btn(mode==='cycle'?'管理自动转生':'设置自动转生','configure-ascension','','primary'))+
+ return block('自动转生路线',route+btn(M.autoAscension(mode)?'管理自动转生':'设置自动转生','configure-ascension','','primary'))+
  block('声望与天堂升级预算',`<div class="fields">
   ${field('ascendTarget','目标新增声望','number',{min:0})}
   ${select('heavenlyTarget','目标天堂升级',[['','不指定'],...upgrades.map(u=>[u.id,u.dname||u.name])])}
@@ -1365,7 +1371,7 @@ function confirmManagement(id){
  const current=engine.c,catalog=managementModules[id],active=M.modes(g,current);
  const growth=id==='growth',bundle=growth||id==='common';
  const bundleModes=growth?growthManagement:defaultManagement;
- const choose=(key,selected)=>!selected||(growth&&basicGrowthModes[key]===selected);
+ const choose=(key,selected)=>!selected||(growth&&basicGrowthModes[key]?.includes(selected));
  const chosen=bundle?Object.fromEntries(Object.entries(bundleModes).filter(([key])=>choose(key,active[key]))):
   {[id]:managementDraft.get(id)||active[id]||catalog.modes[0][0]};
  const sugarAvailable=c=>!(C.managesLumps(g,c)&&c.lumpManagedMode==='growth')&&
@@ -1374,7 +1380,7 @@ function confirmManagement(id){
  if(!Object.keys(chosen).length&&!sugar){toast('选定玩法已全部加入托管');return;}
  const next={...current,managed:{...current.managed,saveId,modes:{...active,...chosen}}};
  const mode=chosen[id];
- const automatic=growth||id==='ascension'&&mode==='cycle';
+ const automatic=growth||id==='ascension'&&M.autoAscension(mode);
  if(automatic&&!navigator.locks?.request)throw Error('浏览器未提供独占锁，无法开启自动转生');
  const currentRun=M.execution(g,current),startup={};
  if(automatic&&!currentRun.click)startup.events='idle';
@@ -1387,10 +1393,11 @@ function confirmManagement(id){
   ...(chosen.dragon?[['养龙范围',managedScope('dragon',chosen.dragon,current)]]:[]),
   ...(growth?[
    ['跨轮经营','自动备份、转生、购买天堂升级、分配永久栏并重开'],
+   ...(chosen.ascension?[['转生前收尾','成熟作物、普通皱纹虫和巧克力蛋。转生会清空持仓，Pilot 记录的仓位会先按当前报价卖出。']]:[]),
    ...(chosen.market?[['股市发展',current.marketOfficeCap+' 级办公室 · 保留 '+current.marketCursorKeep+
     ' 个指针 · 最多 '+current.marketBrokerCap+' 名经纪人']]:[]),
    ['额外授权',[
-    '开启后台运行与刷新恢复',chosen.season?'按上限切换季节':'',chosen.research?'万圣节需要时研究至一心并轮换普通皱纹虫':'',
+    '开启后台运行与刷新恢复',chosen.season?'按上限切换季节':'',chosen.research?'万圣节需要时开启一心，继续采购奇异坚果':'',
     chosen.garden?'自动换土、收集并种植收益作物':'',sugar?'使用糖块解锁并扩建花园、发展股市':''
    ].filter(Boolean).join('、')]
   ]:[])
@@ -1655,7 +1662,8 @@ root.addEventListener('click',async event=>{
  if(action==='stop-management'){stopManagement(arg);return;}
  if(action==='configure-ascension'){
   managementTab='ascension';
-  managementDraft.set('ascension','cycle');
+  const mode=M.modes(g,engine.c).ascension;
+  managementDraft.set('ascension',M.autoAscension(mode)?mode:'settle');
   navigate('management');
   return;
  }

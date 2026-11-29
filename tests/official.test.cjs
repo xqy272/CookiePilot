@@ -6,6 +6,26 @@ const section=(s,a,b)=>{const start=s.indexOf(a),end=s.indexOf(b,start);assert(s
 const memory=()=>{const map=new Map();return{getItem:k=>map.get(k)||null,setItem:(k,v)=>map.set(k,v)};};
 function context(g,m){const node={style:{},setAttribute(){},classList:{add(){},remove(){}},getBounds:()=>({left:0,right:10,top:0,bottom:10})};const ctx=vm.createContext({Game:g,M:m,EN:true,loc:s=>s,Beautify:String,LBeautify:String,l:()=>node,PlaySound(){},triggerAnim(){},console,document:{},Date});vm.runInContext('function choose(a){return a[Math.floor(Math.random()*a.length)]}',ctx);return ctx;}
 const rngSource=section(main,'(function(a,b,c,d,e,f){','\n\nfunction bind');
+test('round settlement invokes the original Chocolate egg payout after the purchase cost',()=>{
+ const g=make('ascension'),ctx=context(g,null);
+ g.cookies=1000000;
+ g.cookiesEarned=1000000;
+ ctx.eggPrice2=()=>1000;
+ g.Upgrade=function(name,description,price,icon,effect){
+  const item={id:9999,name,icon,bought:0,unlocked:1,getPrice:price,canBuy:()=>g.cookies>=price(),
+   buy(){g.Spend(price());this.bought=1;g.owned.add(name);effect();}};
+  g.Upgrades[name]=item;
+ };
+ vm.runInContext(section(main,"new Game.Upgrade('Chocolate egg'","new Game.Upgrade('Century egg'"),ctx);
+ const engine=new Engine(()=>g,memory());
+ engine.locked=true;
+ engine.set({managed:{saveId:g.fullDate,modes:{ascension:'settle'}}});
+ assert(engine.settleRound(g,{},Date.now()));
+ assert.equal(g.cookies,1048950);
+ assert.equal(g.cookiesEarned,1049950);
+ assert(!engine.settleRound(g,{},Date.now()));
+ assert.equal(g.cookies,1048950);
+});
 test('growth actions trigger the original 2.058 office, broker and loan handlers',()=>{
  const g=make(),m=g.Objects.Bank.minigame,ctx=context(g,m);
  const handlers={};
