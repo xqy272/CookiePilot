@@ -1,12 +1,12 @@
 {
   "schema": 1,
-  "version": "3.2.0",
+  "version": "3.2.1",
   "channel": "stable",
   "gameVersions": [
     "2.058"
   ],
-  "notes": "全程挂机补齐奇异坚果、过渡采购与转生前结算，成熟作物、股市、皱纹虫与巧克力蛋按顺序收尾。",
+  "notes": "修复全程挂机的采购顺序，优先买入符合预算的天堂碎片秘密等关键功能升级。",
   "userscript": "https://raw.githubusercontent.com/xqy272/CookiePilot/main/dist/stable.user.js",
-  "zip": "https://github.com/xqy272/CookiePilot/releases/download/v3.2.0/CookiePilot-v3.2.0.zip",
-  "sha256": "db684af4b5df73f57ee920ed321916e3aef86bd996da9f7f5da86adc25f4f43c"
+  "zip": "https://github.com/xqy272/CookiePilot/releases/download/v3.2.1/CookiePilot-v3.2.1.zip",
+  "sha256": "081675645485547153fccae7eb4c314521d24d1fc791661469038467a90cae6f"
 }

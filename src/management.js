@@ -65,6 +65,8 @@ function pantheonLineup(g,c){
 function purchasePlan(g,c,options={}){
  const managed=modes(g,c);
  if(managed.purchase){
+  const plan=C.purchasePlan(g,c,{...options,managedBridge:managed.ascension==='settle'});
+  if(!plan.bridge&&plan.next?.functionPriority>0)return plan;
   for(const item of C.LUMP_UNLOCKS){
    const object=g.Objects?.[item.building];
    if(!object||object.amount||object.locked||
@@ -85,7 +87,6 @@ function purchasePlan(g,c,options={}){
    const plan=C.purchasePlan(g,{...c,bulk,purchaseMode:'target',target:id});
    if(plan.next||Number.isFinite(plan.seconds)&&plan.seconds<=120)return{...plan,unlock:item.label};
   }
-  const plan=C.purchasePlan(g,c,{...options,managedBridge:managed.ascension==='settle'});
   if(!plan.next&&c.bulk>1&&g.BuildingsOwned<20){
    return C.purchasePlan(g,{...c,bulk:1},{bridgedTarget:options.bridgedTarget});
   }

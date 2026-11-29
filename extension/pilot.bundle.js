@@ -1,8 +1,8 @@
-/* Cookie Pilot 3.2.0 · MIT · bundled locally; no remote executable code. */
+/* Cookie Pilot 3.2.1 · MIT · bundled locally; no remote executable code. */
 /* Cookie Pilot 2 · MIT · pure analysis, never mutates the game. */
 (function(root,factory){const api=factory();if(typeof module==='object'&&module.exports)module.exports=api;else root.CookiePilotCore2=api;})(globalThis,function(){
 'use strict';
-const VERSION='3.2.0', SUPPORTED='2.058';
+const VERSION='3.2.1', SUPPORTED='2.058';
 const AUTO=['click','golden','wrath','deer','fortune','purchase','harvest','plant','trade','cast','lump','lumpLevel','lumpManaged','wrinkler','pet','dragon','season','pantheon','aura','godzamok'];
 const MANAGED_MODES={
  events:['idle','burst'],purchase:['efficient'],garden:['seeds','cycle'],magic:['yield','combo'],pantheon:['lineup'],
@@ -565,6 +565,8 @@ function pantheonLineup(g,c){
 function purchasePlan(g,c,options={}){
  const managed=modes(g,c);
  if(managed.purchase){
+  const plan=C.purchasePlan(g,c,{...options,managedBridge:managed.ascension==='settle'});
+  if(!plan.bridge&&plan.next?.functionPriority>0)return plan;
   for(const item of C.LUMP_UNLOCKS){
    const object=g.Objects?.[item.building];
    if(!object||object.amount||object.locked||
@@ -585,7 +587,6 @@ function purchasePlan(g,c,options={}){
    const plan=C.purchasePlan(g,{...c,bulk,purchaseMode:'target',target:id});
    if(plan.next||Number.isFinite(plan.seconds)&&plan.seconds<=120)return{...plan,unlock:item.label};
   }
-  const plan=C.purchasePlan(g,c,{...options,managedBridge:managed.ascension==='settle'});
   if(!plan.next&&c.bulk>1&&g.BuildingsOwned<20){
    return C.purchasePlan(g,{...c,bulk:1},{bridgedTarget:options.bridgedTarget});
   }

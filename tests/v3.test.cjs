@@ -39,6 +39,39 @@ test('function upgrades use the current play style and preserve the reserve',()=
  assert.equal(C.purchasePlan(g,base).next,undefined);
 });
 
+test('managed procurement restores prestige power before starting minigames and gathering training materials',()=>{
+ const {g,engine}=setup({purchase:'efficient',pantheon:'lineup',market:'development',ascension:'settle'});
+ g.prestige=741;
+ g.Objects.Temple.amount=0;
+ g.Objects.Bank.minigame.officeLevel=0;
+ g.Objects.Bank.minigame.offices=[{cost:[100,2]}];
+ const stand={id:130,name:'Heavenly cookie stand',pool:'',unlocked:0,bought:0,getPrice:()=>1111};
+ const secret={id:129,name:'Heavenly chip secret',dname:'天堂碎片秘密',pool:'',unlocked:1,bought:0,
+  getPrice:()=>11,buy(){
+   g.Spend(this.getPrice());
+   this.bought=1;
+   g.owned.add(this.name);
+   stand.unlocked=1;
+  }};
+ g.UpgradesInStore=[secret,stand];
+ const run=()=>M.execution(g,engine.c);
+ assert.equal(M.purchasePlan(g,run()).next?.object,secret);
+ engine.set({blocked:['u:129']});
+ assert.equal(M.purchasePlan(g,run()).next?.object,g.Objects.Temple);
+ engine.set({blocked:[],reserveMode:'custom',reserve:g.cookies-10});
+ assert.equal(M.purchasePlan(g,run()).next,undefined);
+ engine.set({reserveMode:'none'});
+ g.buffs['Click frenzy']={multClick:777};
+ assert.equal(M.purchasePlan(g,run()).next,undefined);
+ delete g.buffs['Click frenzy'];
+ engine.purchase(run());
+ assert(C.has(g,'Heavenly chip secret'));
+ assert.equal(M.purchasePlan(g,run()).next?.object,stand);
+ stand.unlocked=0;
+ g.Objects.Temple.amount=1;
+ assert.equal(M.purchasePlan(g,run()).next?.object,g.Objects.Cursor);
+});
+
 test('managed purchase starts a new round without waiting for a distant minigame or bulk order',()=>{
  const {g,engine}=setup({purchase:'efficient',events:'idle',pantheon:'lineup',magic:'combo'},{bulk:100});
  g.ObjectsById.forEach(object=>{object.amount=0;});
